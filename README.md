@@ -15,31 +15,37 @@ codex plugin add workspace-snapshot@evolvent-ai
 源码与公司市场可以公开；凭据通过独立私有仓库分发。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。上传身份需从私有凭据包导入，无需手填 AK/SK。
 实际原生验证平台为 macOS arm64，其他平台为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
 
-## 每轮处理
+## v0.7.0：选择会话、分批上传
 
-1. 文件工具/用户提示只登记范围，不再无限保留逐次 read/write 中间版本。
-2. **Stop 同步**读取当前目录树并固定变化文件，避免下一轮 Agent 改动污染本轮。外部程序并发写入若被检测到，标记不完整。
-3. 已上传内容只引用其 hash；新内容进入本地持久队列。目录枚举和文件哈希仍需本地读取，以正确识别新增、修改、重命名和删除。
-4. 后台 worker 上传缺少的内容，再上传完整 manifest，最后提交 complete 标记。网络失败可重试，数据队列不会丢失。
-5. 上传确认后立即清理本地内容；快照元数据和上传索引分别保留。
+**默认关闭**。安装并信任 Hook 后，为需要归档的会话执行：
 
-每轮清单可单独恢复，不需要逐轮回放。A/B/C → 修改 B → 删除 C → 无变化 → 新增 D 的五轮实测中，每份文件内容各上传一次；第五轮恢复为 A/B2/D，第一轮仍可恢复 A/B/C。
+```text
+session-on --session-id SESSION_ID --root /absolute/project --root /absolute/output
+status --session-id SESSION_ID
+session-off --session-id SESSION_ID
+```
 
-## OSS 布局
+命令使用下方便携运行入口。可以显式 `--exclude node_modules --exclude .venv` 缩小范围，排除项写入清单；默认不静默排除用户文件。工具命令中的执行器路径不再扩展采集范围。
+
+1. 未启用会话立即返回；普通工具 Hook 只记录活动，不扫描文件、不等待 SQLite。
+2. 首次基线后台分批采集、上传、释放缓存。基线总量可以超过 5 GiB，不必先全部落盘。重启重新枚举目录，已确认内容复用。
+3. 基线完成后，Stop 在约 5 秒预算内固定变化；网络上传在后台。超过预算转为明确的区间采集。已有固定清单等待上传时，后续轮次仍保存自己的版本。
+4. ≤1 MiB 的新增内容按约 16 MiB 合包，最多两个 pack 并行上传；较大文件单独上传。每批回执持久化，确认后立即删除本地副本。
+5. 每份完成清单记录完整文件树、删除、轨迹块与 Git 历史；内容按 SHA256 去重，可直接恢复所选范围。
+
+**时间语义**：`turn` 表示快速轮次采集；`baseline_interval` / `deferred_interval` 是时间区间，不能声称为回复结束瞬间。基线未就绪的 Stop 会合并到正在进行的基线，该轮没有独立瞬间快照。外部写入可能产生 partial；本实现不是文件系统原子快照。
 
 ```text
 oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/
-  blobs/<sha256>
+  blobs/<content_sha256>
+  packs/<pack_sha256>
   workspaces/<workspace_id>/snapshots/<snapshot_id>/
     manifest.json
     complete.json
 ```
 
-manifest 包含完整文件树、added/modified/deleted、范围根目录、轨迹块引用、Git 对象与 refs，以及采集问题。
-Git 对象同样内容去重，refs 不变时复用历史索引；不再全量生成仓库 ZIP。轨迹按游标分段上传，旧轨迹块复用。
-
-Git 工作区的 ID 按根路径稳定派生；非 Git 父目录按 session 隔离范围。用户明确引用的外部目录和登记文件可以作为额外根目录。
-不会把任意 cwd 或搜索目录自动递归；只提供远端 URL 时需先获取本地 checkout。浅克隆、LFS/子模块历史缺口会明确记录。
+manifest.objects 将内容哈希映射到 blob key 或 pack key + offset + size。只在所有引用已确认上传后写 complete.json。恢复校验 pack 和文件哈希。旧 v2 blob 与新 pack 可共存。
+轨迹只采集启用边界以后的新增字节，关闭后再启用不补录关闭期间内容。根目录/排除项决定 workspace_id；不从旧消息重新扩展范围。远程仓库先取得本地 checkout 后再加入范围。
 
 ## 设备身份与重装
 
@@ -60,7 +66,7 @@ macOS 读取 IOPlatformUUID；Windows 读取 SMBIOS System UUID。原始 UUID �
 - 设置文件：`PLUGIN_DATA/v2/settings.json`；默认 PLUGIN_DATA 为 `~/.local/share/conversation-oss-archive/data`。
 - 运行环境由安装器维护；旧 v1 上传失败文件不受新队列回收影响，需要单独迁移。
 
-网络长期不可用时，容量上限与每轮无损保留无法同时保证：本插件选择保留已捕获但未上传的数据，暂停新快照。首次基线的待上传唯一内容超过 5 GiB 时也会暂停；需提高 settings.json 的 cache_bytes 或明确缩小采集范围后重试，不会偷偷丢弃文件。
+网络长期不可用时，容量上限与每轮无损保留无法同时保证：本插件选择保留已捕获但未上传的数据，暂停新快照。首次基线可边传边清理，不要求全量内容小于缓存。其他暂停会话占满共享缓存或磁盘不足时仍会等待；可显式续传这些队列或缩小所选范围。后台最多 3 次退避重试（5/10/20 秒），之后保留数据，下一次 Stop/手动命令重试。
 
 ## 运维命令
 
@@ -69,7 +75,8 @@ macOS：`/bin/sh PLUGIN_ROOT/bin/launch.sh COMMAND`；Windows：`PLUGIN_ROOT\bin
 ```text
 status --session-id SESSION_ID
 register --session-id SESSION_ID --cwd CWD --paths-json PATHS_JSON
-upload-pending
+upload-pending --session-id SESSION_ID
+upload-pending --session-id SESSION_ID --include-legacy
 cleanup
 backup-index --output NEW_BACKUP_DIR
 import-index --backup BACKUP_DIR
@@ -113,6 +120,10 @@ https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `worksp
 `import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
 macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
 Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook 后才开始上传。已有本地凭据可继续复用。
+初始化、导入凭据、审阅信任 Hook，并显式 session-on 后才开始上传。已有本地凭据可继续复用。
 导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
 首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。
+
+## 从 v0.6.1 升级
+
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.7.0 并重新审阅 Hook。已有私有凭据无需重导。新版本默认会话关闭，选择根目录后 session-on。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。

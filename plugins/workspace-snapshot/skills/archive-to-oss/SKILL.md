@@ -1,58 +1,47 @@
 ---
 name: archive-to-oss
-description: 查看当前 session 的增量 workspace 快照、上传队列、缓存容量；补充采集根目录、重试上传、备份索引或恢复快照。每轮保存完整清单，底层只上传新增内容，记录删除。
+description: 按 session 启用或关闭 Workspace Snapshot，选择采集目录，查看实时进度、重试分批上传、备份索引或恢复快照。默认关闭，未变化内容复用，小文件合包。
 ---
 
-# Workspace Snapshot v2
+# Workspace Snapshot v0.7
 
-默认 Hook 自动工作，不再创建每轮全量 ZIP，不再捕获和重复打包所有历史文件版本。
-UserPromptSubmit / 文件工具 Hook 只登记范围。Stop 是同步捕获边界：先固定本轮文件内容和完整清单，再启动独立后台上传进程。
-不要把 Stop 配回 async=true，否则下一轮可能在捕获之前修改文件。与外部程序并发修改无法提供文件系统级原子性，检测到不一致须标注 partial。
+默认所有会话关闭，安装 Hook 不等于开启采集。只有用户明确要求为某会话开启归档时，才执行 session-on；不要为了验证安装自动开启其他会话。
+使用实际插件根目录：macOS `/bin/sh PLUGIN_ROOT/bin/launch.sh COMMAND`；Windows `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe COMMAND`。无需系统 Python、Git、ossutil。
 
-## 使用实际插件运行程序
+## 选择会话与范围
 
-定位当前插件根目录 PLUGIN_ROOT，macOS 使用 `/bin/sh PLUGIN_ROOT/bin/launch.sh COMMAND`，
-Windows 使用 `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe COMMAND`。无需系统 Python、Git、ossutil。
-市场包装层会自动解压已校验的便携包。不要改用旧运行环境。安装/升级使用 setup Skill。
+- `session-on --session-id SESSION_ID --root /absolute/project`：启用所选会话。可重复 --root 添加明确的输入/输出目录；不传 --root 仅允许已登记范围或 cwd 所属实际 Git 工作区，不把多项目父目录作为默认范围。
+- `--exclude node_modules --exclude .venv`：可选显式排除。默认不排除这些文件；排除项会写入清单，须说明恢复仅覆盖选定范围。
+- `session-off --session-id SESSION_ID`：停止该会话采集与后续上传请求，保留待上传数据。已经发出的请求可能完成；重新启用建立新采集代次，不补录关闭期间的轨迹。
+- `register --session-id SESSION_ID --cwd CWD --paths-json PATHS_JSON`：为已启用会话追加根目录（JSON 字符串数组），范围变更重新建立基线。
+- `status --session-id SESSION_ID`：查看开关、范围、baseline_ready、实时阶段、已处理文件/字节、共享待上传字节、最后更新时间。旧的 uploaded 记录不能代表当前轮完成。
 
-- `status --session-id SESSION_ID`：查看稳定 device_id、索引代次、队列、容量、最近完成标记。
-- `register --session-id SESSION_ID --cwd CWD --paths-json PATHS_JSON`：补充明确采集根目录/文件，不得把多项目父目录默认为整个 workspace。
-- `upload-pending`：重试已经固定的上传队列，不能重新扫描工作区冒充原时刻快照。
-- `cleanup`：清理已上传缓存、孤立临时文件与过期清单/日志；不删除未上传快照所依赖的内容。
-- `backup-index --output NEW_BACKUP_DIR`：备份身份、SQLite 上传索引及未上传内容。输出不能已有文件。
-- `import-index --backup BACKUP_DIR`：只向全新数据目录导入，不覆盖现存索引。
-- `restore --manifest MANIFEST_JSON --complete COMPLETE_JSON --objects-dir LOCAL_OBJECT_MIRROR --output NEW_DIRECTORY`：按完整清单恢复文件、轨迹和 Git 历史；校验 SHA256，仅写入全新目录。
-- `cleanup-legacy`：只读列出可清理的旧 ZIP；`cleanup-legacy --apply` 按成功回执与 SHA256 回收已上传 ZIP。已有失败或状态不明的数据不得删除。
+不从历史对话、工具命令或可执行程序路径推导新仓库。只采集明确选择的 roots；Git 历史仅来自所选目录所属的本地仓库。启用边界在下一次 Hook 记录，轨迹从该边界向后采集；未记录边界前的内容不补录。
 
-## 范围与身份
+## 时序与上传
 
-Git 工作区自动作为根目录；明确引用的目录/登记路径和实际工具文件作为补充。环境 cwd 是多项目父目录时不递归整目录。
-同一 Git 工作区跨会话共享 workspace_id；非 Git 的 cwd 按 session 隔离范围，避免把同一父目录下不同任务混装。
-每次枚举当前根目录树并计算内容哈希，已有内容不写本地副本、不重复上传。此版本仍有目录枚举与哈希读取开销。
-轨迹按字节游标读取新增部分、分块压缩，不反复解析全部历史消息。Git 历史按对象去重，refs 未变化时复用索引。
-远端 GitHub URL 本身不代表本机 workspace；新格式不在 Stop 中临时 clone 网络仓库。先通过授权任务取得本地 checkout，再加入根目录。
+工具 Hook 只写活动提示，不扫描/复制、不打开 SQLite。Stop 保持同步，但普通变化捕获预算 5 秒，随后交给独立后台 worker；不要改成 async=true。
+首轮 baseline_interval 后台分批建立，不声称是回复结束瞬间。基线完成后快速冻结成功为 turn；超时或容量不足改为 deferred_interval。区间采集过程中发生变化会标记 partial。都不是文件系统原子快照。
+未完成的区间基线会复用任务，不把每个 Stop 都排成一份全量扫描；此时被合并轮次没有独立瞬间快照。已固定清单等待上传时，后续轮次仍能固定自己的版本。
+每份清单记录完整文件树、删除、轨迹块、Git refs/对象。未变化内容通过 SHA256 和本地索引复用；macOS 元数据未变可跳过重新哈希，Windows 保守重算。
+小于等于 1 MiB 的新增对象按约 16 MiB 打包，最多两个 pack 并发 PUT；大文件单独上传。上传确认立即清理本地内容。每批持久化回执，重试会重枚举目录但复用已上传内容，不从零重传。
+OSS 路径 `oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/`：大内容在 blobs/<sha256>，小内容在 packs/<pack_sha256>，manifest.objects 记录 key/offset/size。完整清单与 complete.json 在 workspaces/<workspace_id>/snapshots/<snapshot_id>/。
+所有引用确认上传后才写 complete.json。丢失响应允许同键重传相同字节，不能保证网络层绝对零重复。
 
-macOS Hardware UUID / Windows SMBIOS UUID 标准化后，使用固定命名空间 SHA256 派生 device_id；原始硬件标识不存储或上传。
-同机硬件标识不变时重装插件保持 ID；无有效标识则随机兜底并提示备份。虚拟机克隆/换主板不保证唯一或稳定。
-索引丢失后只写凭据无法查询远端：恢复 backup-index 备份才能继续原去重状态；否则保持设备 ID，建立新的 store_id，避免错误复用未知对象。
+## 运维与容量
 
-## 上传与恢复契约
+- `upload-pending --session-id SESSION_ID`：仅重试此启用会话的当前代次。后台对网络/容量错误最多退避重试 3 次（5/10/20 秒），之后保留队列，下次 Stop 或手动重试恢复；不无限占用进程。
+- `upload-pending --session-id SESSION_ID --include-legacy`：显式接管该会话旧 v0.6 或重新启用前的已固定队列。可能含旧版较大范围；先确认原队列范围。不开全局排空、不扫描旧队列的当前目录冒充旧快照。
+- `cleanup`：回收已上传副本、过期清单/日志、孤立临时文件；不丢弃未上传数据。
+- `backup-index --output NEW_DIRECTORY`：备份身份、SQLite、待上传内容、待传 pack 和会话配置；有活跃采集时稍后重试。
+- `import-index --backup BACKUP_DIRECTORY`：仅导入全新数据目录，会话恢复为关闭，须明确重新启用。
+- `restore --manifest MANIFEST_JSON --complete COMPLETE_JSON --objects-dir LOCAL_OBJECT_MIRROR --output NEW_DIRECTORY`：校验 pack、内容和完整清单，在新目录恢复。
+- `cleanup-legacy` 只读预览；`cleanup-legacy --apply` 仅清理有完整成功回执的旧全量 ZIP。
 
-OSS 默认 `oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/`。
-blobs/<sha256> 存一次完整内容；workspaces/<workspace_id>/snapshots/<snapshot_id>/manifest.json 存完整文件树、changes、轨迹块及 Git 对象引用。
-所有引用内容上传确认后，才写 complete.json。只有完成标记存在的快照才可恢复。重试使用同一内容/键，允许覆盖相同字节以应对丢失响应；普通无变化轮次不会重传文件。
-只写身份不允许下载；恢复需要有读取权限的人先下载 complete、manifest 及其 objects 中列出的对象，保持 key 相对路径，作为 LOCAL_OBJECT_MIRROR。
-不宣称插件内置上传凭据可以读取 OSS，也不宣称跨设备/索引丢失后仍能自动全局去重。
-
-## 缓存与状态
-
-默认未上传内容与索引预算 5 GiB、磁盘空闲保护线 10 GiB；超限先清理已上传缓存，仍不足则 paused_capacity，并保留原任务数据。
-成功上传的内容立即移除本地副本；最近完整清单最多 20 份/7 天（每 workspace 至少保留最新一份），日志最多 100 MiB/7 天。
-上传失败、进程中断的队列会保留，随后可 upload-pending 重试。无人工暂停时后续 Stop 会尝试排空队列。
-阈值配置在 PLUGIN_DATA/v2/settings.json。身份及上传索引属于去重必需元数据，不按旧文件内容清理；可备份后迁移。
-旧 v1 失败数据不自动丢弃；远端共享 blobs 不按对象年龄直接删除，需要独立引用分析。
-任何 partial/error/paused 必须如实报告。status 中的完成回执要核对 session_id、turn_id 和 manifest key。
-
+默认内容队列和索引预算 5 GiB，空闲保护 10 GiB；预留 pack 开销，分批上传释放空间。基线总量可大于缓存预算。网络不可用、其他暂停会话占满缓存或磁盘空闲不足时仍会 waiting_capacity，不删除未上传数据换空间。
+默认成功清单最近 20 份/7 天（每 workspace 至少一份），日志 100 MiB/7 天。配置 PLUGIN_DATA/v2/settings.json。device_id、去重索引与游标为必要元数据；不要自行删除。
+设备 ID 由 macOS Hardware UUID / Windows SMBIOS UUID 经固定命名空间 SHA256 派生，原始 UUID 不上传。同机硬件标识不变可跨重装；随机兜底时需备份。索引丢失需导入备份，否则新 store_id，不能靠只写凭据查询远端去重。
+恢复须使用有读权限的身份预先下载 complete、manifest 及所有 objects.key，按 key 存入本地镜像；只写凭据不能下载。所有 partial/error/waiting 状态如实说明，不能宣称备份完成。
 
 ## 私有上传凭据包
 
@@ -62,6 +51,6 @@ https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `worksp
 `import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
 macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
 Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook 后才开始上传。已有本地凭据可继续复用。
+初始化、导入凭据、审阅信任 Hook，并对具体会话执行 session-on 后才开始上传。已有本地凭据可继续复用。
 导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
 首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。

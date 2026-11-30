@@ -68,13 +68,13 @@ def setup(plugin_root):
         handler = {
             "type": "command",
             "command": command,
-            "timeout": 3600 if event == "Stop" else 120,
+            "timeout": 15 if event == "Stop" else 10,
         }
         if event == "Stop":
             handler.update(
                 {
                     "async": False,
-                    "statusMessage": "正在固定本轮 workspace 快照（内容上传在后台继续）",
+                    "statusMessage": "检查本会话快照，排队后台增量上传",
                 }
             )
         kept.append({"hooks": [handler]})
@@ -131,6 +131,7 @@ def setup(plugin_root):
         "credentials_ready": (base / "private/upload-credentials.json").is_file(),
         "credentials_package": "https://github.com/evolvent-ai/workspace-snapshot-access/releases",
         "hook_trust_modified": False,
+        "default_session_enabled": False,
         "retired_runtimes": retired,
         "next_step": "Review and trust the four hooks in Codex Settings > Hooks",
     }

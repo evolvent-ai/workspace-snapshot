@@ -14,13 +14,13 @@
     "developerName": "kk Huang",
     "displayName": "Workspace Snapshot",
     "logo": "./assets/icon.svg",
-    "longDescription": "按轮次保存完整 workspace 状态清单，只上传新增或变化内容，记录删除，稳定设备身份支持同机重装。同步固定快照、后台增量上传，提供本地缓存上限、清理、索引备份和快照恢复。",
+    "longDescription": "默认关闭，按会话选择根目录后启用。首轮基线后台分批建立，小文件合包；后续短时固定变化并后台去重上传，支持完整清单恢复、删除记录、缓存上限和索引备份。",
     "shortDescription": "增量 workspace 快照、去重上传与恢复"
   },
   "requires_local_executor": true,
   "name": "workspace-snapshot",
-  "version": "0.6.1",
-  "description": "自动归档当前 session 原始轨迹、读写文件版本和 GitHub 仓库完整压缩包到 OSS。",
+  "version": "0.7.0",
+  "description": "按选定会话采集 workspace，分批建立基线、内容去重上传 OSS，支持恢复与容量保护。",
   "author": {
     "name": "kk Huang",
     "email": "huangjinkai001@gmail.com"

@@ -236,6 +236,16 @@ def import_backup(source):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     shutil.copy2(source / "index.sqlite", root / "index.sqlite")
     shutil.copytree(source / "pending", root / "pending")
+    if (source / "packs").exists():
+        shutil.copytree(source / "packs", root / "packs")
+    if (source / "session-controls").exists():
+        # Restore selections but require explicit opt-in on this installation.
+        for p in (source / "session-controls").glob("*.json"):
+            if p.name.endswith(".activity.json"):
+                continue
+            value = json.loads(p.read_text())
+            value["enabled"] = False
+            atomic_json(target / "session-controls" / p.name, value)
     atomic_json(target.parent / "identity-v2/device.json", device)
     return {
         "state": "imported",

@@ -108,49 +108,57 @@ def register(session_id, values, cwd):
 
 def context(event):
     import snapshot_runtime
-    return snapshot_runtime.hook('context', event, ROOT)
+    import scoped_runtime
+    return scoped_runtime.hook('context', event, ROOT)
 
 
 def capture_event(event):
     import snapshot_runtime
-    return snapshot_runtime.hook('capture', event, ROOT)
+    import scoped_runtime
+    return scoped_runtime.hook('capture', event, ROOT)
 
 
 def stop(event):
     import snapshot_runtime
-    return snapshot_runtime.hook('stop', event, ROOT)
+    import scoped_runtime
+    return scoped_runtime.hook('stop', event, ROOT)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['setup', 'context', 'capture', 'stop', 'register', 'status', 'upload-pending', 'cleanup', 'backup-index', 'import-index', 'restore', 'cleanup-legacy', 'import-credentials'])
+    parser.add_argument('mode', choices=['setup', 'context', 'capture', 'stop', 'register', 'status', 'upload-pending', 'cleanup', 'backup-index', 'import-index', 'restore', 'cleanup-legacy', 'import-credentials', 'session-on', 'session-off'])
     parser.add_argument('--session-id')
     parser.add_argument('--paths-json')
     parser.add_argument('--cwd', default=os.getcwd())
     parser.add_argument('--output')
     parser.add_argument('--backup')
     parser.add_argument('--package')
+    parser.add_argument('--root', action='append')
+    parser.add_argument('--exclude', action='append')
     parser.add_argument('--manifest')
     parser.add_argument('--complete')
     parser.add_argument('--objects-dir')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--include-legacy', action='store_true')
     args = parser.parse_args()
     import snapshot_runtime
     from incremental_store import Store, restore
-    if args.mode == 'setup':
+    if args.mode in {'session-on','session-off','status','upload-pending'}:
+        import scoped_runtime
+        result = scoped_runtime.command(args.mode,args,ROOT)
+    elif args.mode == 'setup':
         from setup_portable import setup
         result = setup(ROOT)
     elif args.mode == 'register':
         values = json.loads(Path(args.paths_json).read_text())
         if not isinstance(values, list) or not all(isinstance(x, str) for x in values):
             raise ValueError('paths-json must contain a JSON array of paths')
-        store = Store(snapshot_runtime.data_root())
-        try:
-            with store.lock():
-                store.register({'session_id': args.session_id, 'cwd': args.cwd}, values)
-                store.db.commit()
-            result = {'registered_paths': len(values)}
-        finally: store.close()
+        from session_control import read_policy, change_policy
+        sid = args.session_id or os.environ.get('CODEX_THREAD_ID')
+        policy = read_policy(snapshot_runtime.data_root(), sid)
+        if not policy.get('enabled'):
+            raise ValueError('Enable this session with session-on first')
+        result = change_policy(snapshot_runtime.data_root(), sid, True, sorted(set(policy['roots'] + values)), args.cwd)
     elif args.mode == 'status': result = snapshot_runtime.status(args.session_id)
     elif args.mode == 'import-credentials':
         from credential_package import import_package
@@ -167,12 +175,13 @@ def main():
             return path.read_bytes()
         result = restore(json.loads(Path(args.manifest).read_text()), json.loads(Path(args.complete).read_text()), fetch, args.output)
     elif args.mode in {'upload-pending', 'cleanup', 'backup-index'}:
-        store = Store(snapshot_runtime.data_root())
+        from batched_engine import Engine
+        store = Engine(snapshot_runtime.data_root())
         try:
             if args.mode == 'upload-pending': result = store.upload_pending(snapshot_runtime.OSSUploader(ROOT))
             elif args.mode == 'backup-index': result = store.backup(args.output)
             else:
-                with store.lock(): result = store.cleanup()
+                with store.lock("pack-upload"): result = store.cleanup()
         finally: store.close()
     else:
         event = json.load(sys.stdin)

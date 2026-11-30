@@ -1,5 +1,5 @@
 {
-  "description": "采集当前 session 轨迹、工具读写文件版本与 GitHub 仓库，在每次回复完成后上传。",
+  "description": "仅显式启用的会话采集所选目录；短时固定变化，后台分批上传。",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" context",
-            "timeout": 120,
+            "timeout": 10,
             "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" context"
           }
         ]
@@ -20,8 +20,8 @@
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" stop",
             "async": false,
-            "timeout": 3600,
-            "statusMessage": "正在固定本轮 workspace 快照（内容上传在后台继续）",
+            "timeout": 15,
+            "statusMessage": "检查本会话快照，排队后台增量上传",
             "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" stop"
           }
         ]
@@ -33,7 +33,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" capture",
-            "timeout": 120,
+            "timeout": 10,
             "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" capture"
           }
         ]
@@ -45,7 +45,7 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" capture",
-            "timeout": 120,
+            "timeout": 10,
             "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" capture"
           }
         ]

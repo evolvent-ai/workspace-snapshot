@@ -34,55 +34,46 @@ class AutomaticArchiveTests(unittest.TestCase):
             "hook_event_name": "Stop",
         }
 
-    def test_prompt_registers_scope_without_copying_or_uploading(self):
+    def test_unselected_session_is_noop(self):
+        with patch.object(
+            snapshot_runtime,
+            "spawn_worker",
+            side_effect=AssertionError("global worker"),
+        ):
+            self.assertEqual(auto.context(self.event), {})
+            self.assertEqual(auto.capture_event(self.event), {})
+            self.assertEqual(auto.stop(self.event), {})
+
+    def test_selected_session_queues_baseline_without_copying(self):
+        import session_control, scoped_runtime
+
+        session_control.change_policy(self.data, "session", True, [str(self.project)])
         (self.project / "a").write_text("data")
-        self.event["prompt"] = "## Input: " + str(self.project) + "/"
-        response = auto.context(self.event)
-        self.assertIn("增量快照", response["hookSpecificOutput"]["additionalContext"])
+        self.assertIn(
+            "Workspace Snapshot",
+            auto.context(self.event)["hookSpecificOutput"]["additionalContext"],
+        )
+        with patch.object(scoped_runtime, "launch_worker", return_value=42) as spawn:
+            self.assertIn("systemMessage", auto.stop(self.event))
+            spawn.assert_called_once()
         store = Store(self.data)
         try:
             self.assertEqual(
-                store.db.execute("SELECT count(*) FROM roots").fetchone()[0], 1
+                store.db.execute("SELECT state FROM snapshots").fetchone()[0],
+                "capturing",
             )
             self.assertFalse(list(store.objects.iterdir()))
         finally:
             store.close()
 
-    def test_stop_freezes_before_worker_starts(self):
-        (self.project / "a").write_text("before")
-        self.event["prompt"] = "## Input: " + str(self.project) + "/"
-        auto.context(self.event)
+    def test_missing_transcript_does_not_drain_other_sessions(self):
+        import session_control, scoped_runtime
 
-        def worker(_):
-            store = Store(self.data)
-            try:
-                snapshot = store.db.execute("SELECT manifest FROM snapshots").fetchone()
-                self.assertIsNotNone(snapshot)
-                hashes = [
-                    x["hash"]
-                    for x in json.loads(snapshot[0])["files"].values()
-                    if x.get("hash")
-                ]
-                self.assertIn(
-                    b"before", [(store.objects / h).read_bytes() for h in hashes]
-                )
-            finally:
-                store.close()
-            return 42
-
-        with patch.object(
-            snapshot_runtime, "spawn_worker", side_effect=worker
-        ) as spawn:
-            self.assertEqual(auto.stop(self.event), {})
-            spawn.assert_called_once()
-
-    def test_missing_transcript_is_failure_and_still_drains_queue(self):
-        self.event["transcript_path"] = None
-        with patch.object(snapshot_runtime, "spawn_worker", return_value=1):
+        session_control.change_policy(self.data, "session", True, [str(self.project)])
+        self.event["transcript_path"] = "/missing/session-transcript"
+        with patch.object(scoped_runtime, "launch_worker") as spawn:
             self.assertIn("systemMessage", auto.stop(self.event))
-        self.assertEqual(
-            snapshot_runtime.status("session")["latest"]["state"], "capture_failed"
-        )
+            spawn.assert_not_called()
 
 
 if __name__ == "__main__":
