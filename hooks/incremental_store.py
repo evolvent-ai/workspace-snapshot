@@ -51,7 +51,7 @@ class InconsistentFile(RuntimeError):
 
 
 class Store:
-    def __init__(self, data_root, limits=None):
+    def __init__(self, data_root, limits=None, db_timeout=60):
         self.base = Path(data_root).resolve()
         self.root = self.base / "v2"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -68,7 +68,7 @@ class Store:
         if any(not isinstance(v, (int, float)) or v < 0 for v in self.limits.values()):
             raise ValueError("Invalid cache settings")
         self.device = identity(self.base.parent / "identity-v2")
-        self.db = sqlite3.connect(self.root / "index.sqlite", timeout=60)
+        self.db = sqlite3.connect(self.root / "index.sqlite", timeout=db_timeout)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
 PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
@@ -993,9 +993,22 @@ def restore(manifest, completion, fetch, destination):
     roots = {r["root_id"] for r in manifest["scope"]}
     try:
 
+        from functools import lru_cache
+
+        @lru_cache(maxsize=4)
+        def pack_content(key, sha, size):
+            data = fetch(key)
+            if len(data) != size or digest(data) != sha:
+                raise ValueError("Restored pack checksum mismatch")
+            return data
+
         def content(sha):
             item = manifest["objects"][sha]
-            data = fetch(item["key"])
+            if "offset" in item:
+                pack = pack_content(item["key"], item["pack_sha256"], item["pack_size"])
+                data = pack[item["offset"] : item["offset"] + item["size"]]
+            else:
+                data = fetch(item["key"])
             if len(data) != item["size"] or digest(data) != sha:
                 raise ValueError("Restored object checksum mismatch")
             return data
@@ -1032,7 +1045,7 @@ def restore(manifest, completion, fetch, destination):
             target.symlink_to(value)
         trace = destination / "trajectory.jsonl"
         with trace.open("wb") as stream:
-            expected_offset = 0
+            expected_offset = manifest.get("trajectory_origin", 0)
             for chunk in manifest.get("trajectory", []):
                 if chunk["start"] != expected_offset:
                     raise ValueError("Trajectory chunk gap")

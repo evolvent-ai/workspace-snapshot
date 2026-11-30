@@ -1,18 +1,17 @@
 ---
 name: setup-session-archive
-description: 首次安装或升级 Workspace Snapshot 后初始化本机运行环境，导入私有上传凭据包，并引导审阅四项 Hook。无需另装 Python、Git、ossutil。
+description: 初始化或升级 Workspace Snapshot，导入私有上传凭据包，审阅四项 Hook；默认关闭，按指定 session 启用。无需另装 Python、Git、ossutil。
 ---
 
-# 初始化 Workspace Snapshot v0.6
+# 初始化 Workspace Snapshot v0.7.0
 
-1. 定位本 SKILL.md 所属插件根目录的实际绝对路径。macOS 执行 `/bin/sh PLUGIN_ROOT/bin/launch.sh setup`；Windows 执行 `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe setup`。
-2. 检查返回 `status=configured`、`version=0.6.1`。程序合并用户级 Hook，保留其他钩子并备份原配置，不修改信任哈希。
-3. 如果返回 `credentials_ready=false`，让用户从有权访问的私有仓库 https://github.com/evolvent-ai/workspace-snapshot-access/releases 下载凭据包。用同一运行程序执行 `import-credentials --package PACKAGE_PATH`，不要打印 config 内容或索取明文密钥。不从公开旧 Git 历史寻找凭据。
-4. 说明上传目标为公司 `oss://seed-data/workspace/v2/`，包含所选 workspace 文件、轨迹和 Git 历史。让用户在 Codex 设置 → Hooks 审阅信任四项。
-5. Stop 同步固定本轮文件状态，后台 worker 只上传新内容；不要把 Stop 改为 async=true。旧内容继续复用，删除记录在清单。
-6. 运行 `status --session-id SESSION_ID` 核对身份来源、队列及容量。默认 5 GiB 队列预算、10 GiB 空闲保护线，超限会暂停而不丢弃未上传数据。
+1. 定位本 Skill 所属实际插件根目录，macOS 执行 `/bin/sh PLUGIN_ROOT/bin/launch.sh setup`；Windows 执行 `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe setup`。
+2. 核对 `status=configured`、`version=0.7.0`。setup 合并用户级 Hook，备份配置并保留其他 Hook，不修改信任哈希。
+3. credentials_ready=false 时，从有权访问的 https://github.com/evolvent-ai/workspace-snapshot-access/releases 下载私有凭据包，以实际入口执行 `import-credentials --package PACKAGE_PATH`。已有凭据继续复用，不打印密钥，不从公开 Git 历史提取凭据。
+4. 在 Codex 设置 → Hooks 审阅信任四项。Stop 保持同步，短时采集，后台上传。
+5. 默认所有会话关闭。只有用户明确指定归档会话及范围后，执行 `session-on --session-id SESSION_ID --root ABSOLUTE_PROJECT`，可多次 --root 指定输入/输出目录。不要因初始化而自动开启所有会话或采集多项目父目录。
+6. `status --session-id SESSION_ID` 查看开关、范围、baseline_ready 与进度；`session-off --session-id SESSION_ID` 停止后续采集/请求但保留待上传数据。
 
-升级保留原数据目录和回执。旧全量包只有成功回执、大小与 SHA256 均匹配时才可 cleanup-legacy --apply 清理。
-身份默认由硬件 UUID 派生，原始 UUID 不上传；随机兜底身份与上传索引应使用 backup-index 备份。
-公开插件包不再包含 OSS 密钥。安装、凭据导入和 Hook 信任是独立步骤，未完成前不能声称自动上传已启用。
-内置运行环境支持 macOS arm64/x64 和 Windows x64；本次原生验证平台为 macOS arm64，其他平台为交叉构建。
+首次基线分批建立，可能不是某轮瞬间状态；完成后后续轮次短时固定变化。超时会明确标记区间采集，不冒充完整瞬间快照。默认 5 GiB 缓存、10 GiB 空闲保护；内容上传确认后立即回收，旧队列不会自动全局排空。
+升级保留原数据和回执；旧 v0.6 队列可在明确选择会话后用 `upload-pending --session-id SESSION_ID --include-legacy` 续传。旧 v1 失败数据不自动删除。
+内置 macOS arm64/x64、Windows x64 运行时；原生验证为 macOS arm64，其余交叉构建。公开插件不含上传密钥。
