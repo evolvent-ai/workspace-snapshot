@@ -18,12 +18,12 @@ with zipfile.ZipFile(args.payload) as z:
     if z.testzip():raise SystemExit('Invalid portable ZIP')
     manifest=json.loads(z.read('plugin.json'))
     if manifest['name']!='workspace-snapshot':raise SystemExit('Unexpected portable plugin')
-    if 'config/oss-upload.json' not in z.namelist():raise SystemExit('Portable upload configuration missing')
+    if 'config/oss-upload.json' in z.namelist():raise SystemExit('Public portable package must not contain upload credentials')
 target=root/'plugins/workspace-snapshot'
 digest=hashlib.sha256(args.payload.read_bytes()).hexdigest()
 shutil.copy2(args.payload,target/'portable.zip')
 (target/'PAYLOAD.json').write_text(json.dumps({'version':manifest['version'],'sha256':digest,
-    'bytes':args.payload.stat().st_size,'private_distribution':True},indent=2)+'\n')
+    'bytes':args.payload.stat().st_size,'contains_credentials':False},indent=2)+'\n')
 p=target/'.codex-plugin/plugin.json';data=json.loads(p.read_text());data['version']=args.version
 p.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
 for system,arch in [('darwin','arm64'),('darwin','amd64'),('windows','amd64')]:

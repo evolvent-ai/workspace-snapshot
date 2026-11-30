@@ -19,9 +19,9 @@
           {
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" stop",
-            "async": true,
+            "async": false,
             "timeout": 3600,
-            "statusMessage": "正在归档 session 轨迹、文件与完整仓库到 OSS",
+            "statusMessage": "正在固定本轮 workspace 快照（内容上传在后台继续）",
             "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" stop"
           }
         ]

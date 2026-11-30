@@ -70,12 +70,12 @@ class OSS:
                     time.sleep(attempt + 1); continue
                 raise RuntimeError('OSS connection failed; check endpoint and network') from None
 
-    def put_file(self, path, bucket, key, sha256, progress=None, part_size=PART_SIZE):
+    def put_file(self, path, bucket, key, sha256, progress=None, part_size=PART_SIZE, forbid_overwrite=True, content_type="application/zip"):
         path = Path(path)
         original = path.stat()
         size = original.st_size
-        metadata = {'x-oss-object-acl': 'private', 'x-oss-forbid-overwrite': 'true',
-                    'x-oss-meta-sha256': sha256, 'Content-Type': 'application/zip'}
+        metadata = {'x-oss-object-acl': 'private', 'x-oss-forbid-overwrite': 'true' if forbid_overwrite else 'false',
+                    'x-oss-meta-sha256': sha256, 'Content-Type': content_type}
         def check_unchanged():
             current = path.stat()
             if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
