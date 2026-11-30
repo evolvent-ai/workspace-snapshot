@@ -1,6 +1,6 @@
 {
-  "version": "0.5.0",
-  "sha256": "2b99e8dd66df229ba0987696f4dc26e54d286c067dd4e2610ba770298b33a041",
-  "bytes": 90247804,
-  "private_distribution": true
+  "version": "0.6.1",
+  "sha256": "f509d249b4aa43bee24587c4c9be90c9bec72f4848a91e842f7f2e5e79d19dbe",
+  "bytes": 90273849,
+  "contains_credentials": false
 }

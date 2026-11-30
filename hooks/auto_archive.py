@@ -107,84 +107,36 @@ def register(session_id, values, cwd):
 
 
 def context(event):
-    root = session_dir(event['session_id'])
-    session_capture.capture_user_directories(root, event.get('prompt', ''),
-        event.get('cwd') or os.getcwd(), event.get('turn_id'))
-    latest = read(root / 'latest.json', {})
-    message = ('Session OSS 归档已启用：PreToolUse/PostToolUse 自动采集可识别的读写文件版本，'
-               'Stop 在每次完整回复后后台上传原始轨迹、文件版本和涉及的 GitHub 仓库完整工作区及历史。'
-               '无需手动登记常规文件调用。脚本动态生成的路径若不能从工具参数中识别，'
-               '可以调用 hooks/auto_archive.py register 显式补充；不要宣称工具 Hook 能跟踪任意程序的所有系统文件访问。'
-               '不要额外手动 upload 造成重复。')
-    message += '用户明确提供的目录会递归保存子文件，包含图片、Markdown和ZIP，并在files/latest下保留路径。'
-    if latest.get('status') in {'error', 'uploaded_partial'}:
-        message += '最近归档存在失败或采集缺口，可用 status 查看并准确告知用户。'
-    return {'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': message}}
+    import snapshot_runtime
+    return snapshot_runtime.hook('context', event, ROOT)
 
 
 def capture_event(event):
-    root = session_dir(event['session_id'])
-    with (root / 'capture.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        session_capture.capture(root, event)
-    return {}
+    import snapshot_runtime
+    return snapshot_runtime.hook('capture', event, ROOT)
 
 
 def stop(event):
-    if event.get('hook_event_name') != 'Stop': return {}
-    root = session_dir(event['session_id'])
-    turn = event.get('turn_id')
-    if not turn: raise ValueError('turn_id is required for deduplication')
-    turn_key = hashlib.sha256(turn.encode()).hexdigest()[:32]
-    status_path = root / (turn_key + '.json')
-    # Serialize per session; concurrent chats keep independent locks and receipts.
-    with (root / 'upload.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        previous = read(status_path, {})
-        if previous.get('status') in {'uploaded', 'uploaded_partial', 'skipped'}: return {}
-        if previous.get('status') in {'uploading', 'error'}:
-            return {'systemMessage': '本轮自动归档先前未确认成功，请检查状态；已跳过重复触发以避免重复上传。'}
-        status = {'session_id': event['session_id'], 'turn_id': turn}
-        export_dir = root / 'exports' / turn_key
-        export_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        target = export_dir / ('session-' + os.urandom(6).hex() + '.zip')
-        try:
-            for p in read(root / 'paths.json', []):
-                if Path(p).is_dir(): session_capture.capture_directory(root, p, turn, 'explicit-registration')
-                else:
-                    session_capture.capture(root, {'tool_name': 'registered-path',
-                        'tool_input': {'path': p}, 'cwd': event.get('cwd'), 'turn_id': turn}, 'explicit-registration')
-            report = session_capture.export(root, event, target)
-            destination = os.environ.get('CONVERSATION_OSS_DESTINATION', archive.DEFAULT_DEST)
-            # Keep the actual IDs visible so users can identify an archive without decoding hashes.
-            session_component = re.sub(r'[^A-Za-z0-9_-]', '_', event['session_id'])
-            turn_component = re.sub(r'[^A-Za-z0-9_-]', '_', turn)
-            destination = destination.rstrip('/') + '/sessions/' + session_component + '/turns/' + turn_component + '/'
-            status.update(status='uploading', archive=str(target))
-            save(status_path, status)
-            receipt = archive.upload(target, destination,
-                os.environ.get('CONVERSATION_OSS_ENDPOINT', archive.DEFAULT_ENDPOINT))
-            status.update(status='uploaded' if report['complete'] else 'uploaded_partial', receipt=receipt,
-                          file_versions=report['file_versions'], repositories=report['repositories'],
-                          issues=report['issues'])
-            if not report['complete']:
-                return {'systemMessage': 'Session 归档已上传，存在采集缺口；详见 MANIFEST.json 和插件 status。'}
-            return {}
-        except Exception as error:
-            status.update(status='error', error=str(error), archive=str(target))
-            return {'systemMessage': 'Session 自动归档失败：' + str(error)}
-        finally:
-            save(status_path, status)
-            save(root / 'latest.json', status)
+    import snapshot_runtime
+    return snapshot_runtime.hook('stop', event, ROOT)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['setup', 'context', 'capture', 'stop', 'register', 'status'])
+    parser.add_argument('mode', choices=['setup', 'context', 'capture', 'stop', 'register', 'status', 'upload-pending', 'cleanup', 'backup-index', 'import-index', 'restore', 'cleanup-legacy', 'import-credentials'])
     parser.add_argument('--session-id')
     parser.add_argument('--paths-json')
     parser.add_argument('--cwd', default=os.getcwd())
+    parser.add_argument('--output')
+    parser.add_argument('--backup')
+    parser.add_argument('--package')
+    parser.add_argument('--manifest')
+    parser.add_argument('--complete')
+    parser.add_argument('--objects-dir')
+    parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    import snapshot_runtime
+    from incremental_store import Store, restore
     if args.mode == 'setup':
         from setup_portable import setup
         result = setup(ROOT)
@@ -192,8 +144,36 @@ def main():
         values = json.loads(Path(args.paths_json).read_text())
         if not isinstance(values, list) or not all(isinstance(x, str) for x in values):
             raise ValueError('paths-json must contain a JSON array of paths')
-        result = register(args.session_id, values, args.cwd)
-    elif args.mode == 'status': result = read(session_dir(args.session_id) / 'latest.json', {})
+        store = Store(snapshot_runtime.data_root())
+        try:
+            with store.lock():
+                store.register({'session_id': args.session_id, 'cwd': args.cwd}, values)
+                store.db.commit()
+            result = {'registered_paths': len(values)}
+        finally: store.close()
+    elif args.mode == 'status': result = snapshot_runtime.status(args.session_id)
+    elif args.mode == 'import-credentials':
+        from credential_package import import_package
+        result = import_package(args.package)
+    elif args.mode == 'cleanup-legacy':
+        from legacy_cleanup import cleanup_legacy
+        result = cleanup_legacy(snapshot_runtime.data_root(), args.apply)
+    elif args.mode == 'import-index': result = snapshot_runtime.import_backup(args.backup)
+    elif args.mode == 'restore':
+        mirror = Path(args.objects_dir).resolve()
+        def fetch(key):
+            path = (mirror / key).resolve()
+            if mirror not in path.parents: raise ValueError('Object path leaves local mirror')
+            return path.read_bytes()
+        result = restore(json.loads(Path(args.manifest).read_text()), json.loads(Path(args.complete).read_text()), fetch, args.output)
+    elif args.mode in {'upload-pending', 'cleanup', 'backup-index'}:
+        store = Store(snapshot_runtime.data_root())
+        try:
+            if args.mode == 'upload-pending': result = store.upload_pending(snapshot_runtime.OSSUploader(ROOT))
+            elif args.mode == 'backup-index': result = store.backup(args.output)
+            else:
+                with store.lock(): result = store.cleanup()
+        finally: store.close()
     else:
         event = json.load(sys.stdin)
         result = context(event) if args.mode == 'context' else capture_event(event) if args.mode == 'capture' else stop(event)

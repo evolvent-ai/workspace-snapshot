@@ -53,15 +53,10 @@ def trim_runtime(platform, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--credentials-file', type=Path, required=True)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if sys.version_info < (3,12): raise SystemExit('Publisher build requires Python 3.12 or later')
     if not shutil.which('go'): raise SystemExit('Publisher build requires Go')
-    credentials = json.loads(args.credentials_file.read_text())
-    for field in ['access_key_id','access_key_secret']:
-        if not credentials.get(field) or credentials[field].startswith('UPLOAD_ONLY_'):
-            raise SystemExit('Publisher must supply a dedicated upload-only credential file')
     version = json.loads((ROOT / 'plugin.json').read_text())['version']
     build = ROOT / '.build'; build.mkdir(exist_ok=True)
     cache = build / 'cache'; cache.mkdir(exist_ok=True)
@@ -86,10 +81,6 @@ def main():
         env = dict(os.environ,CGO_ENABLED='0',GOOS=system,GOARCH=arch)
         subprocess.run(['go','build','-trimpath','-ldflags=-s -w','-o',str(target),'.'],
             cwd=ROOT/'launcher',env=env,check=True)
-    (stage/'config').mkdir(exist_ok=True)
-    credential_path = stage/'config/oss-upload.json'
-    credential_path.write_text(json.dumps(credentials,indent=2)+'\n')
-    if os.name!='nt': credential_path.chmod(0o600)
     shutil.copy2(ROOT/'deploy/runtime-assets.json',stage/'RUNTIME-SOURCES.json')
     output = args.output or ROOT/'dist'/('workspace-snapshot-'+version+'.zip')
     output.parent.mkdir(parents=True,exist_ok=True)
@@ -101,7 +92,7 @@ def main():
     with zipfile.ZipFile(output) as archive:
         if archive.testzip(): raise RuntimeError('Package integrity verification failed')
     print(json.dumps({'archive':str(output),'bytes':output.stat().st_size,'version':version,
-                      'visibility_requirement':'private distribution; contains upload-only credentials'}))
+                      'contains_credentials':False}))
 
 
 if __name__=='__main__': main()
