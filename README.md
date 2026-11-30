@@ -98,7 +98,7 @@ cleanup-legacy 默认只读预览，--apply 仅回收有成功上传回执且大
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-build.txt
 CONVERSATION_OSS_PORTABLE_GIT=1 PYTHONPATH=hooks .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python scripts/build_portable.py 
+.venv/bin/python scripts/build_portable.py
 python3 scripts/update_marketplace_payload.py --payload /private/path/workspace-snapshot-NEW.zip --version NEW_VERSION
 ```
 
