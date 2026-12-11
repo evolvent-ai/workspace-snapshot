@@ -75,6 +75,7 @@ class ScopedEngineTests(unittest.TestCase):
         ), json.loads(self.remote.data[row["remote_prefix"] + "/complete.json"])
 
     def test_disabled_hook_never_opens_database_or_scans(self):
+        session_control.change_policy(self.data, self.sid, False)
         with patch.object(
             scoped_runtime,
             "Engine",

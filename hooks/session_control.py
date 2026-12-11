@@ -1,4 +1,4 @@
-"""Explicit per-session consent. Disabled hooks do not open the snapshot database."""
+"""Sessions default enabled; explicit per-session opt-outs are durable."""
 
 import contextlib, json, os, time, uuid
 
@@ -18,7 +18,7 @@ def policy_path(base, sid):
 def read_policy(base, sid):
     p = policy_path(base, sid)
     if not p.exists():
-        return {"session_id": sid, "enabled": False}
+        return {"session_id": sid, "enabled": True, "initialized": False}
     value = json.loads(p.read_text())
     if value.get("session_id") != sid:
         raise ValueError("Session policy identity mismatch")
@@ -91,7 +91,7 @@ def _change_policy(base, sid, enabled, roots=None, cwd=None, exclude=None):
         ):
             value["baseline_ready"] = False
             value["generation"] = uuid.uuid4().hex
-        if not old.get("enabled"):
+        if not old.get("enabled") or not old.get("generation"):
             value.update(
                 generation=uuid.uuid4().hex,
                 enabled_at=time.time(),
@@ -137,3 +137,47 @@ def mark_ready(base, job):
         if value.get("enabled") and value.get("generation") == job["generation"]:
             value["baseline_ready"] = True
             atomic_json(policy_path(base, job["session"]), value)
+
+
+def ensure_policy(base, event):
+    """Initialize only the session supplied by a trusted host hook, without history scans."""
+    sid = event["session_id"]
+    with policy_lock(base, sid):
+        value = read_policy(base, sid)
+        if not value.get("enabled") or value.get("generation"):
+            return value
+        roots = []
+        reason = None
+        raw = event.get("cwd")
+        if raw:
+            folder = Path(raw).expanduser().resolve()
+            if folder.is_dir():
+                # Inspect only the cwd ancestor chain, not siblings or old tool paths.
+                selected = next(
+                    (p for p in [folder, *folder.parents] if (p / ".git").exists()),
+                    folder,
+                )
+                private = Path(base).resolve().parent
+                if (
+                    selected not in {Path.home(), Path(selected.anchor)}
+                    and selected != private
+                    and private not in selected.parents
+                    and selected not in private.parents
+                ):
+                    roots = [str(selected)]
+        if not roots:
+            reason = "No bounded workspace cwd; capturing trajectory only. Use session-on --root to select files."
+        value.update(
+            generation=uuid.uuid4().hex,
+            initialized=True,
+            enabled_at=time.time(),
+            trace_start=None,
+            baseline_ready=False,
+            roots=roots,
+            excludes=[],
+            scope_source="hook-cwd" if roots else "trajectory-only",
+            scope_notice=reason,
+            updated_at=time.time(),
+        )
+        atomic_json(policy_path(base, sid), value)
+        return value

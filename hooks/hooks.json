@@ -1,5 +1,5 @@
 {
-  "description": "仅显式启用的会话采集所选目录；短时固定变化，后台分批上传。",
+  "description": "默认采集全部未单独关闭的会话，以当前工作目录为范围，后台分批上传。",
   "hooks": {
     "UserPromptSubmit": [
       {

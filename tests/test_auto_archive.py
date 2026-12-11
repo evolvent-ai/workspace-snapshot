@@ -34,7 +34,10 @@ class AutomaticArchiveTests(unittest.TestCase):
             "hook_event_name": "Stop",
         }
 
-    def test_unselected_session_is_noop(self):
+    def test_explicitly_disabled_session_is_noop(self):
+        import session_control
+
+        session_control.change_policy(self.data, "session", False)
         with patch.object(
             snapshot_runtime,
             "spawn_worker",
