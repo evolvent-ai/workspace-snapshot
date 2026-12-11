@@ -54,6 +54,7 @@ def trim_runtime(platform, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
+    parser.add_argument("--credentials", type=Path, help="Explicitly include the owner-authorized shared upload credentials")
     args = parser.parse_args()
     if sys.version_info < (3,12): raise SystemExit('Publisher build requires Python 3.12 or later')
     if not shutil.which('go'): raise SystemExit('Publisher build requires Go')
@@ -64,6 +65,14 @@ def main():
     if stage.exists(): shutil.rmtree(stage)
     shutil.copytree(ROOT, stage, ignore=shutil.ignore_patterns('.git','.agents','plugins','marketplace-bootstrap','.build','dist','.venv','venv',
         '__pycache__','*.pyc','runtime','vendor','oss-upload.json','*.zip','*.tar.gz'))
+    if args.credentials:
+        sys.path.insert(0,str(ROOT/'hooks'))
+        from credential_package import validate_credentials
+        value=json.loads(args.credentials.read_text())
+        validate_credentials(value)
+        (stage/'config').mkdir(exist_ok=True)
+        (stage/'config/oss-upload.json').write_text(json.dumps(value))
+        os.chmod(stage/'config/oss-upload.json',0o600)
     assets = json.loads((ROOT / 'deploy/runtime-assets.json').read_text())
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(lambda item: fetch_runtime(item, cache), assets))
@@ -92,7 +101,7 @@ def main():
     with zipfile.ZipFile(output) as archive:
         if archive.testzip(): raise RuntimeError('Package integrity verification failed')
     print(json.dumps({'archive':str(output),'bytes':output.stat().st_size,'version':version,
-                      'contains_credentials':False}))
+                      'contains_credentials':bool(args.credentials)}))
 
 
 if __name__=='__main__': main()

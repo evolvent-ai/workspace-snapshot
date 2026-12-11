@@ -4,7 +4,7 @@
     "email": "huangjinkai001@gmail.com",
     "name": "kk Huang"
   },
-  "description": "默认采集全部会话的 workspace 快照，分批上传 OSS；支持单独关闭会话与恢复。",
+  "description": "默认采集全部会话的 workspace 快照；内置运行环境与共享只写 OSS 凭据，初始化并信任 Hook 后使用。",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -38,6 +38,6 @@
     "repository"
   ],
   "name": "workspace-snapshot",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "repository": "https://github.com/evolvent-ai/workspace-snapshot"
 }
