@@ -14,13 +14,13 @@
     "developerName": "kk Huang",
     "displayName": "Workspace Snapshot",
     "logo": "./assets/icon.svg",
-    "longDescription": "默认关闭，按会话选择根目录后启用。首轮基线后台分批建立，小文件合包；后续短时固定变化并后台去重上传，支持完整清单恢复、删除记录、缓存上限和索引备份。",
+    "longDescription": "默认采集所有未显式关闭的会话，自动登记当前工作目录，支持 session-off 单独关闭。首轮基线后台分批建立，小文件合包，变化内容去重上传，保留完整清单、删除记录和容量保护。",
     "shortDescription": "增量 workspace 快照、去重上传与恢复"
   },
   "requires_local_executor": true,
   "name": "workspace-snapshot",
-  "version": "0.7.0",
-  "description": "按选定会话采集 workspace，分批建立基线、内容去重上传 OSS，支持恢复与容量保护。",
+  "version": "0.8.0",
+  "description": "默认采集全部会话的 workspace 快照，分批上传 OSS；支持单独关闭会话与恢复。",
   "author": {
     "name": "kk Huang",
     "email": "huangjinkai001@gmail.com"

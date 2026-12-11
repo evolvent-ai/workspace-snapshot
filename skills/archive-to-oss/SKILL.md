@@ -1,11 +1,11 @@
 ---
 name: archive-to-oss
-description: 按 session 启用或关闭 Workspace Snapshot，选择采集目录，查看实时进度、重试分批上传、备份索引或恢复快照。默认关闭，未变化内容复用，小文件合包。
+description: 按 session 启用或关闭 Workspace Snapshot，选择采集目录，查看实时进度、重试分批上传、备份索引或恢复快照。默认全部会话采集，支持逐会话关闭，未变化内容复用，小文件合包。
 ---
 
-# Workspace Snapshot v0.7
+# Workspace Snapshot v0.8
 
-默认所有会话关闭，安装 Hook 不等于开启采集。只有用户明确要求为某会话开启归档时，才执行 session-on；不要为了验证安装自动开启其他会话。
+默认采集所有会话：初始化、凭据可用且 Hook 受信任后，每个会话在首次 Hook 自动登记。已显式 session-off 的会话保持关闭，不因升级覆盖。默认取 Hook cwd 所属 Git 根目录；非 Git 使用 cwd。没有有效 cwd，或 cwd 为用户主目录、磁盘根目录、插件状态目录时只采集轨迹，并在 status 提示补充 --root。
 使用实际插件根目录：macOS `/bin/sh PLUGIN_ROOT/bin/launch.sh COMMAND`；Windows `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe COMMAND`。无需系统 Python、Git、ossutil。
 
 ## 选择会话与范围
@@ -16,7 +16,7 @@ description: 按 session 启用或关闭 Workspace Snapshot，选择采集目录
 - `register --session-id SESSION_ID --cwd CWD --paths-json PATHS_JSON`：为已启用会话追加根目录（JSON 字符串数组），范围变更重新建立基线。
 - `status --session-id SESSION_ID`：查看开关、范围、baseline_ready、实时阶段、已处理文件/字节、共享待上传字节、最后更新时间。旧的 uploaded 记录不能代表当前轮完成。
 
-不从历史对话、工具命令或可执行程序路径推导新仓库。只采集明确选择的 roots；Git 历史仅来自所选目录所属的本地仓库。启用边界在下一次 Hook 记录，轨迹从该边界向后采集；未记录边界前的内容不补录。
+不从历史对话、工具命令或可执行程序路径推导新仓库。只采集自动登记或明确选择的 roots；Git 历史仅来自所选目录所属的本地仓库。启用边界在下一次 Hook 记录，轨迹从该边界向后采集；未记录边界前的内容不补录。
 
 ## 时序与上传
 
@@ -51,6 +51,10 @@ https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `worksp
 `import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
 macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
 Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook，并对具体会话执行 session-on 后才开始上传。已有本地凭据可继续复用。
+初始化、导入凭据、审阅信任 Hook 后默认采集；session-on 可调整范围或重新开启已关闭会话。已有本地凭据可继续复用。
 导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
 首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。
+
+## OSS 中的归属
+
+路径按 device_id / store_id / workspace_id / snapshot_id 分层；manifest 与 complete 记录 session_id 和 turn_id。device_id 是设备标识，不是人员身份。相同设备的不同系统账号通常有独立 store_id；同一账号共用本地索引则无法区分使用者。不同电脑不会自动归并为同一个人。共享 OSS 凭据只表示上传授权，不提供员工身份或用户级隔离。

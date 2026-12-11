@@ -4,7 +4,13 @@ import json, os, subprocess, sys, time, uuid
 from pathlib import Path
 from device_identity import atomic_json
 from incremental_store import digest
-from session_control import read_policy, change_policy, initialize_boundary, allowed
+from session_control import (
+    read_policy,
+    change_policy,
+    initialize_boundary,
+    allowed,
+    ensure_policy,
+)
 from batched_engine import Engine, CaptureDeferred, SessionDisabled
 from snapshot_runtime import data_root, OSSUploader
 
@@ -52,6 +58,7 @@ def hook(mode, event, root):
     sid = event.get("session_id")
     if not sid or not allowed(data_root(), sid):
         return {}
+    ensure_policy(data_root(), event)
     policy = initialize_boundary(data_root(), event)
     if mode in {"context", "capture"}:
         # No SQLite, scans, hash calculations or file copies on the normal tool path.
@@ -71,7 +78,7 @@ def hook(mode, event, root):
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit",
-                    "additionalContext": "本 session 已显式开启 Workspace Snapshot。仅采集所选根目录，首轮基线在后台分批建立；ready 前不声称已有轮次瞬间快照。后续快速固定变化，超时则标记区间采集。可用 session-off 关闭，status 查看本 session 实时进度。",
+                    "additionalContext": "Workspace Snapshot 默认采集本 session。采集当前工作目录（Git 项目使用仓库根目录），不递归其他会话；无有效工作目录时只采集轨迹。仅采集已登记根目录，首轮基线在后台分批建立；ready 前不声称已有轮次瞬间快照。后续快速固定变化，超时则标记区间采集。可用 session-off 关闭，status 查看本 session 实时进度。",
                 }
             }
         return {}
@@ -97,7 +104,7 @@ def status(sid=None):
     base = data_root()
     if not sid:
         return {
-            "default_enabled": False,
+            "default_enabled": True,
             "sessions": (
                 [
                     json.loads(p.read_text())
@@ -115,12 +122,16 @@ def status(sid=None):
         "roots": policy.get("roots", []),
         "excludes": policy.get("excludes", []),
         "baseline_ready": policy.get("baseline_ready", False),
+        "initialized": bool(policy.get("generation")),
+        "scope_notice": policy.get("scope_notice"),
     }
     file = base / "v2/live" / (digest(sid.encode())[:32] + ".json")
     if file.exists():
         result["progress"] = json.loads(file.read_text())
     if not result["enabled"]:
         result["state"] = "disabled"
+    elif not policy.get("generation"):
+        result["state"] = "enabled_waiting_for_first_hook"
     elif file.exists():
         result["state"] = result["progress"]["state"]
     else:
@@ -149,6 +160,8 @@ def command(mode, args, root):
                 "state": "disabled",
                 "pending_data_retained": True,
             }
+        if not read_policy(data_root(), sid).get("generation"):
+            return {"state": "enabled_waiting_for_first_hook", "session_id": sid}
         engine = Engine(data_root(), OSSUploader(root))
         try:
             if getattr(args, "include_legacy", False):

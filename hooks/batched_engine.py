@@ -149,7 +149,13 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
             return dict(existing)
         roots = policy["roots"]
         workspace = digest(
-            encoded({"roots": roots, "excludes": policy.get("excludes", [])})
+            encoded(
+                {
+                    "roots": roots,
+                    "excludes": policy.get("excludes", []),
+                    **({"session": event["session_id"]} if not roots else {}),
+                }
+            )
         )[:32]
         kind = "turn" if policy.get("baseline_ready") else "baseline_interval"
         with self.transaction():

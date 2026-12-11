@@ -15,9 +15,9 @@ codex plugin add workspace-snapshot@evolvent-ai
 源码与公司市场可以公开；凭据通过独立私有仓库分发。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。上传身份需从私有凭据包导入，无需手填 AK/SK。
 实际原生验证平台为 macOS arm64，其他平台为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
 
-## v0.7.0：选择会话、分批上传
+## v0.8.0：默认采集全部会话、分批上传
 
-**默认关闭**。安装并信任 Hook 后，为需要归档的会话执行：
+**默认采集全部会话**。初始化、上传凭据就绪并信任 Hook 后，每个会话在首次 Hook 自动登记当前工作目录，Git 项目使用仓库根目录。无需逐个 session-on；可以用下面命令调整范围或单独关闭：
 
 ```text
 session-on --session-id SESSION_ID --root /absolute/project --root /absolute/output
@@ -120,10 +120,16 @@ https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `worksp
 `import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
 macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
 Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook，并显式 session-on 后才开始上传。已有本地凭据可继续复用。
+初始化、导入凭据、审阅信任 Hook 后默认开始采集。已有本地凭据可继续复用。
 导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
 首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。
 
 ## 从 v0.6.1 升级
 
-在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.7.0 并重新审阅 Hook。已有私有凭据无需重导。新版本默认会话关闭，选择根目录后 session-on。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.0 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+
+无有效 cwd，或目录为用户主目录、磁盘根目录、插件状态目录时，仅采集轨迹，status 提示补充 --root；不自动扫描整个主目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
+
+## 不同使用者在 OSS 中如何区分
+
+当前按设备 device_id、索引 store_id、工作区 workspace_id、快照 snapshot_id 区分，清单含 session_id/turn_id。未实现员工 user_id：不同设备通常分开，同一人的多台电脑不会自动归并，同一系统账号共用插件索引无法区分不同人员。不同系统账号的索引通常不同，因此 store_id 不同。共享 OSS AK/SK 是上传凭据，不是人员身份；目录区分不等于用户权限隔离。

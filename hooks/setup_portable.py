@@ -131,7 +131,7 @@ def setup(plugin_root):
         "credentials_ready": (base / "private/upload-credentials.json").is_file(),
         "credentials_package": "https://github.com/evolvent-ai/workspace-snapshot-access/releases",
         "hook_trust_modified": False,
-        "default_session_enabled": False,
+        "default_session_enabled": True,
         "retired_runtimes": retired,
         "next_step": "Review and trust the four hooks in Codex Settings > Hooks",
     }
