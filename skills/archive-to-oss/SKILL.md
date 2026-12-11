@@ -43,17 +43,12 @@ OSS 路径 `oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/`
 设备 ID 由 macOS Hardware UUID / Windows SMBIOS UUID 经固定命名空间 SHA256 派生，原始 UUID 不上传。同机硬件标识不变可跨重装；随机兜底时需备份。索引丢失需导入备份，否则新 store_id，不能靠只写凭据查询远端去重。
 恢复须使用有读权限的身份预先下载 complete、manifest 及所有 objects.key，按 key 存入本地镜像；只写凭据不能下载。所有 partial/error/waiting 状态如实说明，不能宣称备份完成。
 
-## 私有上传凭据包
+## 内置上传凭据（v0.8.1）
 
-自 v0.6.1 起公开插件不再内置 AK/SK。维护者在私有仓库
-https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `workspace-snapshot-access.zip`。
-使用者必须有该私有仓库的读取权限，通过浏览器下载后，在已安装插件的运行入口执行
-`import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
-macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
-Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook 后默认采集；session-on 可调整范围或重新开启已关闭会话。已有本地凭据可继续复用。
-导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
-首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。
+公开便携安装包包含维护者明确授权公开分发的共享只写 AK/SK，目的地 oss://seed-data/workspace/。任何下载者都能提取并使用这组上传身份；它不是员工身份或用户隔离机制。
+全新用户运行 setup 即自动安装内置凭据，无需下载私有包、手填密钥或另装依赖。已有本机凭据保留。setup 后仍需本人审阅信任四项 Hook，随后默认采集全部未单独关闭的会话。
+不在对话、日志、测试报告中打印密钥。初始化将内置配置与本机凭据路径加入采集排除项。
+import-credentials 命令仍保留用于主动换用其他授权凭据；不是新用户必需步骤。
 
 ## OSS 中的归属
 

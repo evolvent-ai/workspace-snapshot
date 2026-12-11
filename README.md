@@ -12,7 +12,7 @@ codex plugin marketplace add evolvent-ai/codex-marketplace --ref main
 codex plugin add workspace-snapshot@evolvent-ai
 ```
 
-源码与公司市场可以公开；凭据通过独立私有仓库分发。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。上传身份需从私有凭据包导入，无需手填 AK/SK。
+v0.8.1 起，一体包内置维护者授权公开分发的共享 OSS 只写 AK/SK。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。首次初始化自动安装内置凭据，无需单独下载凭据包或手填 AK/SK。
 实际原生验证平台为 macOS arm64，其他平台为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
 
 ## v0.8.0：默认采集全部会话、分批上传
@@ -97,7 +97,7 @@ cleanup-legacy 默认只读预览，--apply 仅回收有成功上传回执且大
 本次同步捕获是受控轮次边界的扫描，外部进程同时改目录仍可能产生 partial；不是操作系统文件审计或文件系统原子快照。
 
 导入的只写凭据仅允许 seed-data/workspace/* 的 oss:PutObject。每个上传请求发送 Content-MD5，分片核对 ETag。重试允许相同键写入相同字节，解决远端已收但响应丢失的场景；正常未变化文件不重复上传。
-公开便携包和当前源码不含真实凭据；私有凭据包包含维护者授权的共享只写身份。旧版本公开历史中的凭据不会因本次更新自动撤销。远端对象生命周期不能简单按年龄删除共享 blobs，否则会破坏仍保留的快照。
+公开便携 ZIP 内含维护者授权分发的共享只写身份，任何下载者均可提取并使用其上传权限；源代码文件不直接写入密钥。远端对象生命周期不能简单按年龄删除共享 blobs，否则会破坏仍保留的快照。
 
 ## 构建与维护
 
@@ -112,21 +112,17 @@ python3 scripts/update_marketplace_payload.py --payload /private/path/workspace-
 运行时使用 deploy/runtime-assets.json 固定版本与 SHA256，Go 启动器交叉编译。修改 portable.zip 后必须重建 bootstrap；禁止用 Git LFS 指针代替便携包。
 
 
-## 私有上传凭据包
+## 内置上传凭据（v0.8.1）
 
-自 v0.6.1 起公开插件不再内置 AK/SK。维护者在私有仓库
-https://github.com/evolvent-ai/workspace-snapshot-access/releases 分发 `workspace-snapshot-access.zip`。
-使用者必须有该私有仓库的读取权限，通过浏览器下载后，在已安装插件的运行入口执行
-`import-credentials --package /absolute/path/workspace-snapshot-access.zip`（Windows 使用实际本地路径）。
-macOS 完整形式：`/bin/sh PLUGIN_ROOT/bin/launch.sh import-credentials --package PACKAGE_PATH`；
-Windows：`PLUGIN_ROOT\bin\windows-amd64\session-archive.exe import-credentials --package PACKAGE_PATH`。
-初始化、导入凭据、审阅信任 Hook 后默认开始采集。已有本地凭据可继续复用。
-导入器只返回成功状态与目的地，不打印密钥，凭据文件和导入包路径自动加入本机采集排除项。
-首次缺少私有凭据时不能声称“安装即可上传”；也不能从公开旧历史下载密钥绕过私有分发。
+公开市场安装包与 Release ZIP 包含现有共享 OSS 只写 AK/SK，目的地为 `oss://seed-data/workspace/`。维护者已明确授权公开分发；获得安装包的人可提取并使用该上传身份。共享密钥不提供员工身份识别或用户级隔离。
+全新用户安装插件 → 运行初始化 → 在设置中审阅四项 Hook，即可默认采集。无需单独导入凭据、安装 Python/Git/ossutil 或填写上传目标。
+初始化仅在本机尚无凭据时自动安装内置身份，保留已有本机凭据；不打印密钥。内置配置与本机凭据路径加入采集排除项。Hook 信任仍由使用者完成。
+仍保留 `import-credentials --package PATH`，供使用其他获授权凭据或旧版本迁移使用，但新用户不必执行。
+维护者构建一体包：`python scripts/build_portable.py --credentials /absolute/path/upload-credentials.json`，然后更新市场 payload 时显式添加 `--allow-bundled-credentials`。普通不带 --credentials 的构建仍可生成不含凭据的包。
 
 ## 从 v0.6.1 升级
 
-在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.0 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.1 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
 
 无有效 cwd，或目录为用户主目录、磁盘根目录、插件状态目录时，仅采集轨迹，status 提示补充 --root；不自动扫描整个主目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
 

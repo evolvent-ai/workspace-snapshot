@@ -13,6 +13,9 @@ import re
 def setup(plugin_root):
     plugin_root = Path(plugin_root)
     version = json.loads((plugin_root / "plugin.json").read_text())["version"]
+    from credential_package import import_bundled
+
+    bundled_credentials = import_bundled(plugin_root)
     base = Path.home() / ".local/share/conversation-oss-archive"
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = base / "data"
@@ -128,6 +131,7 @@ def setup(plugin_root):
         "runtime": str(target),
         "hooks_file": str(file),
         "destination": "oss://seed-data/workspace/",
+        "bundled_credentials": bundled_credentials,
         "credentials_ready": (base / "private/upload-credentials.json").is_file(),
         "credentials_package": "https://github.com/evolvent-ai/workspace-snapshot-access/releases",
         "hook_trust_modified": False,
