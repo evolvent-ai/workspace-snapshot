@@ -13,7 +13,13 @@ codex plugin add workspace-snapshot@evolvent-ai
 ```
 
 v0.8.1 起，一体包内置维护者授权公开分发的共享 OSS 只写 AK/SK。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。首次初始化自动安装内置凭据，无需单独下载凭据包或手填 AK/SK。
-实际原生验证平台为 macOS arm64，其他平台为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+已在 macOS arm64 和 Windows Server 2022 x64 上验证，macOS x64 为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+
+## v0.8.2 Windows 兼容性与 Git 还原
+
+Windows 便携启动器为插件及其后台进程使用 UTF-8，避免中文配置和路径被错误解码。安装命令遇到异常时返回非零退出码。备份与导入结束后释放 SQLite 文件锁。还原 Git 历史时保留原有分支和 HEAD，避免额外创建默认分支。
+
+升级后重新运行 Setup 并审阅四项 Hook。在新会话完成一轮后查看 `status`。若仍为 `enabled_waiting_for_first_hook`，请核对会话 ID、Hook 信任状态以及命令是否指向 0.8.2 运行时。
 
 ## v0.8.0：默认采集全部会话、分批上传
 
@@ -122,7 +128,7 @@ python3 scripts/update_marketplace_payload.py --payload /private/path/workspace-
 
 ## 从 v0.6.1 升级
 
-在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.1 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.2 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
 
 无有效 cwd，或目录为用户主目录、磁盘根目录、插件状态目录时，仅采集轨迹，status 提示补充 --root；不自动扫描整个主目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
 

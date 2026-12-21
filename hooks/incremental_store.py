@@ -964,7 +964,7 @@ CREATE TABLE IF NOT EXISTS completed_turns(session TEXT,turn TEXT,snapshot TEXT,
             raise ValueError("Backup destination already exists")
         with self.lock():
             output.mkdir(parents=True, mode=0o700)
-            with sqlite3.connect(output / "index.sqlite") as target:
+            with contextlib.closing(sqlite3.connect(output / "index.sqlite")) as target:
                 self.db.backup(target)
             atomic_json(output / "device.json", self.device)
             shutil.copytree(self.objects, output / "pending")
@@ -1077,9 +1077,15 @@ def restore(manifest, completion, fetch, destination):
                     if obj.id.decode() != oid:
                         raise ValueError("Git object identity mismatch")
                     repo.object_store.add_object(obj)
+                # Writing through init_bare's HEAD would create a spurious default
+                # branch or overwrite it when the original HEAD was detached.
+                symbolic = repository.get("symbolic_refs", {})
+                if "HEAD" in repository["refs"] and "HEAD" not in symbolic:
+                    repo.refs.remove_if_equals(b"HEAD", None)
                 for ref, oid in repository["refs"].items():
-                    repo.refs[ref.encode()] = oid.encode()
-                for ref, target_ref in repository.get("symbolic_refs", {}).items():
+                    if ref not in symbolic:
+                        repo.refs[ref.encode()] = oid.encode()
+                for ref, target_ref in symbolic.items():
                     repo.refs.set_symbolic_ref(ref.encode(), target_ref.encode())
         atomic_json(
             destination / "RESTORE.json",

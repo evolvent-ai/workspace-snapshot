@@ -23,9 +23,16 @@ func main() {
  env := []string{}
  for _, value := range os.Environ() {
   key := strings.ToUpper(strings.SplitN(value,"=",2)[0])
+  if runtime.GOOS == "windows" && (key == "PYTHONUTF8" || key == "PYTHONIOENCODING") {
+   continue
+  }
   if key != "PYTHONPATH" && key != "PYTHONHOME" && key != "CONVERSATION_OSS_PORTABLE_GIT" && key != "PLUGIN_ROOT" {
    env = append(env,value)
   }
+ }
+ // Codex pipes UTF-8 JSON. Detached workers inherit this environment too.
+ if runtime.GOOS == "windows" {
+  env = append(env, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
  }
  env = append(env,"PLUGIN_ROOT="+root,"PYTHONHOME="+pythonHome,
   "PYTHONPATH="+filepath.Join(root,"vendor")+string(os.PathListSeparator)+filepath.Join(root,"hooks"),

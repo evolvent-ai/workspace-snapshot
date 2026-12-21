@@ -59,6 +59,15 @@ class Defaults(unittest.TestCase):
             self.assertEqual(p["roots"], [])
             self.assertTrue(p["scope_notice"])
 
+    @unittest.skipIf(os.name == "nt", "directory symlinks require privileges")
+    def test_home_alias_is_not_a_workspace(self):
+        alias = self.root / "home-alias"
+        alias.symlink_to(self.project, target_is_directory=True)
+        with patch.object(Path, "home", return_value=alias):
+            self.assertEqual(ensure_policy(self.data, self.event)["roots"], [])
+            with self.assertRaisesRegex(ValueError, "bounded project"):
+                change_policy(self.data, "other", True, [str(alias)])
+
     def test_manual_enable_and_resume_generate_identity(self):
         a = change_policy(self.data, "a", True, [str(self.project)])
         self.assertTrue(a["generation"])

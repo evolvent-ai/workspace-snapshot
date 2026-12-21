@@ -69,7 +69,7 @@ def _change_policy(base, sid, enabled, roots=None, cwd=None, exclude=None):
             if not p.exists():
                 raise ValueError("Selected root does not exist")
             if (
-                p in {Path.home(), Path(p.anchor)}
+                p in {Path.home().resolve(), Path(p.anchor)}
                 or p == private
                 or private in p.parents
                 or p in private.parents
@@ -159,7 +159,7 @@ def ensure_policy(base, event):
                 )
                 private = Path(base).resolve().parent
                 if (
-                    selected not in {Path.home(), Path(selected.anchor)}
+                    selected not in {Path.home().resolve(), Path(selected.anchor)}
                     and selected != private
                     and private not in selected.parents
                     and selected not in private.parents

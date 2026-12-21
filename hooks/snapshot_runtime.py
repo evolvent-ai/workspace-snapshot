@@ -1,6 +1,6 @@
 """Hook integration for incremental capture; upload workers read frozen spool data only."""
 
-import json, os, subprocess, sys, time, uuid
+import contextlib, json, os, subprocess, sys, time, uuid
 from pathlib import Path
 from device_identity import atomic_json
 from incremental_store import Store, digest, encoded, restore
@@ -209,9 +209,9 @@ def import_backup(source):
         )
     if meta["device_id"] != device["device_id"]:
         raise ValueError("Backup identity mismatch")
-    with sqlite3.connect(
+    with contextlib.closing(sqlite3.connect(
         "file:" + str(source / "index.sqlite") + "?mode=ro", uri=True
-    ) as db:
+    )) as db:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("Backup database invalid")
         if (
