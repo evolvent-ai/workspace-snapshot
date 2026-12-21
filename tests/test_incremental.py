@@ -263,6 +263,7 @@ class IncrementalTests(unittest.TestCase):
             )
 
         git("init")
+        git("symbolic-ref", "HEAD", "refs/heads/snapshot-test")
         git("config", "user.name", "test")
         git("config", "user.email", "test@example.com")
         (self.project / "a").write_text("v1")
@@ -277,6 +278,11 @@ class IncrementalTests(unittest.TestCase):
         m, c = self.capture("three")
         target = self.base / "restored"
         restore(m, c, self.remote.data.__getitem__, target)
+        restored_git = ["git", "--git-dir", str(target / "git-history/0")]
+        self.assertEqual(
+            git("show-ref", "--head"),
+            subprocess.check_output(restored_git + ["show-ref", "--head"]),
+        )
         self.assertEqual(
             subprocess.check_output(
                 [
@@ -302,6 +308,17 @@ class IncrementalTests(unittest.TestCase):
                 ]
             ).strip(),
         )
+
+        git("checkout", "--detach", "HEAD~1")
+        m, c = self.capture("detached")
+        detached = self.base / "detached"
+        restore(m, c, self.remote.data.__getitem__, detached)
+        restored_git = ["git", "--git-dir", str(detached / "git-history/0")]
+        self.assertEqual(
+            git("show-ref", "--head"),
+            subprocess.check_output(restored_git + ["show-ref", "--head"]),
+        )
+        self.assertEqual(subprocess.call(restored_git + ["symbolic-ref", "-q", "HEAD"]), 1)
 
     def test_backup_restores_identity_and_index(self):
         from snapshot_runtime import import_backup

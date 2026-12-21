@@ -193,4 +193,6 @@ if __name__ == '__main__':
     try: main()
     except Exception as error:
         # Never return Stop decision:block or exit 2: uploads must not restart the agent.
-        print(json.dumps({'systemMessage': 'OSS 自动归档未完成：' + str(error)}, ensure_ascii=False))
+        print(json.dumps({'systemMessage': 'OSS 自动归档未完成：' + str(error)}))
+        if sys.argv[1:2] not in (['context'], ['capture'], ['stop']):
+            sys.exit(1)

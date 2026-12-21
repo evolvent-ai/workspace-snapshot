@@ -12,7 +12,7 @@ import re
 
 def setup(plugin_root):
     plugin_root = Path(plugin_root)
-    version = json.loads((plugin_root / "plugin.json").read_text())["version"]
+    version = json.loads((plugin_root / "plugin.json").read_bytes())["version"]
     from credential_package import import_bundled
 
     bundled_credentials = import_bundled(plugin_root)
@@ -28,7 +28,7 @@ def setup(plugin_root):
     config_home = Path(os.environ.get("CODEX_HOME") or str(Path.home() / ".codex"))
     config_home.mkdir(parents=True, exist_ok=True)
     file = config_home / "hooks.json"
-    document = json.loads(file.read_text()) if file.exists() else {"hooks": {}}
+    document = json.loads(file.read_bytes()) if file.exists() else {"hooks": {}}
     if file.exists():
         shutil.copy2(
             file,
@@ -83,7 +83,7 @@ def setup(plugin_root):
         kept.append({"hooks": [handler]})
         document["hooks"][event] = kept
     fd, temporary = tempfile.mkstemp(dir=config_home, prefix=".archive-hooks-")
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(document, f, ensure_ascii=False, indent=2)
     os.replace(temporary, file)
     if os.name != "nt":

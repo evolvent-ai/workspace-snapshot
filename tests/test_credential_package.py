@@ -28,7 +28,25 @@ class CredentialPackageTests(unittest.TestCase):
                 / ".local/share/conversation-oss-archive/private/upload-credentials.json"
             )
             self.assertEqual(json.loads(target.read_text()), value)
-            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            if os.name == "nt":
+                # Windows uses ACLs, not POSIX mode bits. Reject broad read grants.
+                import subprocess
+                script = """
+                $acl = Get-Acl -LiteralPath $env:TEST_CREDENTIAL_PATH -ErrorAction Stop
+                foreach ($rule in $acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])) {
+                    if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band 1)) {
+                        $rule.IdentityReference.Value
+                    }
+                }
+                """
+                grants = subprocess.check_output(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                    env=dict(os.environ, TEST_CREDENTIAL_PATH=str(target)), text=True,
+                ).splitlines()
+                self.assertTrue(grants)
+                self.assertFalse({"S-1-1-0", "S-1-5-11", "S-1-5-32-545"}.intersection(grants))
+            else:
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertIn(
                 str(package.resolve()),
                 json.loads(
