@@ -74,6 +74,169 @@ class ScopedEngineTests(unittest.TestCase):
             self.remote.data[row["remote_prefix"] + "/manifest.json"]
         ), json.loads(self.remote.data[row["remote_prefix"] + "/complete.json"])
 
+    def test_auto_scope_restores_external_file_directory_git_and_trace_only_calls(self):
+        from dulwich import porcelain
+        from dulwich.repo import Repo
+
+        external = self.base / "工具文档.txt"
+        external.write_bytes(b"selected")
+        (self.base / "sibling.txt").write_bytes(b"unrelated")
+        (self.project / "unmentioned.txt").write_bytes(b"private")
+        inputs = self.base / "资料 目录"
+        (inputs / "child").mkdir(parents=True)
+        (inputs / "child/hidden.txt").write_bytes(b"also selected")
+        repo = self.base / "external-repo"
+        repo.mkdir()
+        with Repo.init(repo) as git:
+            (repo / "touched.txt").write_bytes(b"tracked")
+            (repo / "other.txt").write_bytes(b"repo sibling")
+            porcelain.add(git, paths=[str(repo / "touched.txt")])
+            oid = porcelain.commit(
+                git,
+                message=b"one",
+                author=b"Test <test@example.org>",
+                committer=b"Test <test@example.org>",
+            )
+
+        # A pre-enable record is not evidence for this scope.
+        def record(item):
+            with self.trace.open("a") as stream:
+                stream.write(
+                    json.dumps({"type": "response_item", "payload": item}) + "\n"
+                )
+
+        def read(path):
+            return {
+                "type": "function_call",
+                "name": "read_file",
+                "arguments": json.dumps({"path": str(path)}),
+            }
+
+        record(read(self.project / "unmentioned.txt"))
+        scoped_runtime.hook(
+            "context",
+            dict(
+                self.event,
+                hook_event_name="UserPromptSubmit",
+                prompt=f"检查 `{inputs}`",
+            ),
+            self.project,
+        )
+        record(read(external))
+        record(read(repo / "touched.txt"))
+        record(
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"text": f"`{self.project}`"}],
+            }
+        )
+        job = self.request("one")
+        self.engine.process(self.sid)
+        m, c = self.manifest(job)
+        self.assertTrue(m["consistent"], m["issues"])
+        roots = {x["source"]: x["reason"] for x in m["scope"]}
+        self.assertEqual(
+            roots,
+            {
+                str(external): "tool-file",
+                str(inputs): "user-directory",
+                str(repo): "git-worktree",
+            },
+        )
+        target = self.base / "restored"
+        restore(m, c, self.remote.data.__getitem__, target)
+
+        def restored(path):
+            return target / digest(str(path).encode())[:20]
+
+        self.assertEqual((restored(external) / external.name).read_bytes(), b"selected")
+        self.assertEqual(
+            (restored(inputs) / "child/hidden.txt").read_bytes(), b"also selected"
+        )
+        self.assertEqual((restored(repo) / "other.txt").read_bytes(), b"repo sibling")
+        with Repo(target / "git-history/0") as git:
+            self.assertEqual(git.head(), oid)
+        self.assertEqual(
+            scoped_runtime.status(self.sid)["progress"]["workspace_files"], 4
+        )
+        self.assertTrue(scoped_runtime.status(self.sid)["baseline_ready"])
+        external.unlink()
+        job = self.request("two")
+        self.engine.process(self.sid)
+        m2, _ = self.manifest(job)
+        self.assertEqual(m2["parent_snapshot_id"], m["snapshot_id"])
+        self.assertTrue(
+            any(key.endswith("/" + external.name) for key in m2["changes"]["deleted"])
+        )
+
+    def test_auto_scope_does_not_merge_new_files_into_pending_empty_job(self):
+        scoped_runtime.hook(
+            "context",
+            dict(self.event, hook_event_name="UserPromptSubmit"),
+            self.project,
+        )
+        first = self.request("empty")
+        doc = self.project / "new.txt"
+        doc.write_bytes(b"new")
+        scoped_runtime.hook(
+            "capture",
+            dict(
+                self.event,
+                hook_event_name="PostToolUse",
+                tool_name="write_file",
+                tool_input={"path": str(doc)},
+            ),
+            self.project,
+        )
+        self.assertNotIn("progress", scoped_runtime.status(self.sid))
+        second = self.request("files")
+        self.assertNotEqual(first["id"], second["id"])
+        self.engine.process(self.sid)
+        old, _ = self.manifest(first)
+        new, _ = self.manifest(second)
+        self.assertFalse(old["consistent"])
+        self.assertEqual(old["scope"], [])
+        self.assertTrue(new["consistent"])
+        self.assertEqual(new["scope"][0]["source"], str(doc))
+        self.assertEqual(new["trajectory"][:1], old["trajectory"])
+        self.assertTrue(scoped_runtime.status(self.sid)["baseline_ready"])
+
+    def test_missing_directory_is_not_confirmed_deletion(self):
+        self.enable()
+        (self.project / "a").write_bytes(b"data")
+        self.request("one")
+        self.engine.process(self.sid)
+        self.project.rename(self.base / "away")
+        job = self.request("two")
+        self.engine.process(self.sid)
+        m, _ = self.manifest(job)
+        self.assertFalse(m["consistent"])
+        self.assertFalse(m["changes"]["deleted"])
+        self.assertIn("root-unavailable", [issue["reason"] for issue in m["issues"]])
+
+    def test_tool_file_replaced_by_directory_does_not_expand(self):
+        source = self.project / "item"
+        source.write_bytes(b"file")
+        scoped_runtime.hook(
+            "capture",
+            dict(
+                self.event,
+                hook_event_name="PostToolUse",
+                tool_name="read_file",
+                tool_input={"path": str(source)},
+            ),
+            self.project,
+        )
+        source.unlink()
+        source.mkdir()
+        (source / "private").write_bytes(b"unrelated")
+        job = self.request("one")
+        self.engine.process(self.sid)
+        m, _ = self.manifest(job)
+        self.assertFalse(m["consistent"])
+        self.assertEqual(m["files"], {})
+
     def test_disabled_hook_never_opens_database_or_scans(self):
         session_control.change_policy(self.data, self.sid, False)
         with patch.object(
@@ -384,8 +547,9 @@ class ScopedEngineTests(unittest.TestCase):
             with lock:
                 active -= 1
 
-        with patch.object(self.remote, "put", side_effect=slow), patch.object(
-            batched_engine, "PACK_BYTES", 100000
+        with (
+            patch.object(self.remote, "put", side_effect=slow),
+            patch.object(batched_engine, "PACK_BYTES", 100000),
         ):
             self.engine.process(self.sid)
         self.manifest(job)

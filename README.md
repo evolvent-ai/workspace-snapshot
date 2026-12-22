@@ -13,17 +13,26 @@ codex plugin add workspace-snapshot@evolvent-ai
 ```
 
 v0.8.1 起，一体包内置维护者授权公开分发的共享 OSS 只写 AK/SK。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。首次初始化自动安装内置凭据，无需单独下载凭据包或手填 AK/SK。
-已在 macOS arm64 和 Windows Server 2022 x64 上验证，macOS x64 为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+v0.8.3 已在 macOS arm64 验证，macOS x64 和 Windows x64 为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+
+## v0.8.3 恢复 v0.6.1 的自动采集范围
+
+自动模式无需预登记目录。按会话采集当前 Git 工作树、工具参数涉及的外部文件及用户明确引用的目录（递归）。若文件或目录位于其他本地 Git 仓库，范围会扩展到该仓库的完整工作树和 Git 历史。普通非 Git 当前目录、仅用于搜索的目录不会因此被整棵采集。
+
+- 工具路径来自本会话 Hook 和启用后新增的会话轨迹。路径是从参数推断的，可能包含尝试访问的文件，不能证明读取成功。脚本内部、搜索过程及动态拼接的路径可能无法识别。
+- 信任前先确认外部文件和关联仓库也允许上传到公司 OSS。使用 `session-on --root` 固定范围后，不再自动补充外部路径。使用 `session-off` 关闭单个会话。
+- 用 `status --session-id SESSION_ID` 检查 `scope_source`、`root_sources`、`scope_notice` 和 `coverage_gaps`。首次没有文件时继续识别后续事件，只有轨迹时标记采集不完整。完成后可查看 `progress.workspace_files`。
+- 保留 v0.8 系列的分批上传、缓存保护、会话关闭和启用边界。升级后重新运行 Setup 并本人审阅四项 Hook。
 
 ## v0.8.2 Windows 兼容性与 Git 还原
 
 Windows 便携启动器为插件及其后台进程使用 UTF-8，避免中文配置和路径被错误解码。安装命令遇到异常时返回非零退出码。备份与导入结束后释放 SQLite 文件锁。还原 Git 历史时保留原有分支和 HEAD，避免额外创建默认分支。
 
-升级后重新运行 Setup 并审阅四项 Hook。在新会话完成一轮后查看 `status`。若仍为 `enabled_waiting_for_first_hook`，请核对会话 ID、Hook 信任状态以及命令是否指向 0.8.2 运行时。
+升级后重新运行 Setup 并审阅四项 Hook。在新会话完成一轮后查看 `status`。若仍为 `enabled_waiting_for_first_hook`，请核对会话 ID、Hook 信任状态以及命令是否指向当前版本运行时。
 
 ## v0.8.0：默认采集全部会话、分批上传
 
-**默认采集全部会话**。初始化、上传凭据就绪并信任 Hook 后，每个会话在首次 Hook 自动登记当前工作目录，Git 项目使用仓库根目录。无需逐个 session-on；可以用下面命令调整范围或单独关闭：
+**默认采集全部会话**。初始化、上传凭据就绪并信任 Hook 后，每个会话由 Hook 自动识别范围。无需逐个 session-on；可以用下面命令调整范围或单独关闭：
 
 ```text
 session-on --session-id SESSION_ID --root /absolute/project --root /absolute/output
@@ -33,7 +42,7 @@ session-off --session-id SESSION_ID
 
 命令使用下方便携运行入口。可以显式 `--exclude node_modules --exclude .venv` 缩小范围，排除项写入清单；默认不静默排除用户文件。工具命令中的执行器路径不再扩展采集范围。
 
-1. 未启用会话立即返回；普通工具 Hook 只记录活动，不扫描文件、不等待 SQLite。
+1. 未启用会话立即返回；普通工具 Hook 解析路径并记录活动，不递归扫描目录、复制内容或打开 SQLite。
 2. 首次基线后台分批采集、上传、释放缓存。基线总量可以超过 5 GiB，不必先全部落盘。重启重新枚举目录，已确认内容复用。
 3. 基线完成后，Stop 在约 5 秒预算内固定变化；网络上传在后台。超过预算转为明确的区间采集。已有固定清单等待上传时，后续轮次仍保存自己的版本。
 4. ≤1 MiB 的新增内容按约 16 MiB 合包，最多两个 pack 并行上传；较大文件单独上传。每批回执持久化，确认后立即删除本地副本。
@@ -51,7 +60,7 @@ oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/
 ```
 
 manifest.objects 将内容哈希映射到 blob key 或 pack key + offset + size。只在所有引用已确认上传后写 complete.json。恢复校验 pack 和文件哈希。旧 v2 blob 与新 pack 可共存。
-轨迹只采集启用边界以后的新增字节，关闭后再启用不补录关闭期间内容。根目录/排除项决定 workspace_id；不从旧消息重新扩展范围。远程仓库先取得本地 checkout 后再加入范围。
+轨迹只采集启用边界以后的新增字节，关闭后再启用不补录关闭期间内容。自动模式按会话和当前 Git 根目录区分 workspace_id，手动模式按根目录和排除项区分。远程仓库先取得本地 checkout 后再加入范围。
 
 ## 设备身份与重装
 
@@ -128,9 +137,9 @@ python3 scripts/update_marketplace_payload.py --payload /private/path/workspace-
 
 ## 从 v0.6.1 升级
 
-在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.2 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.3 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
 
-无有效 cwd，或目录为用户主目录、磁盘根目录、插件状态目录时，仅采集轨迹，status 提示补充 --root；不自动扫描整个主目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
+用户主目录、磁盘根目录和插件状态目录不能作为自动递归根目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
 
 ## 不同使用者在 OSS 中如何区分
 

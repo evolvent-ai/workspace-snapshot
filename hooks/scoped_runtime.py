@@ -7,7 +7,6 @@ from incremental_store import digest
 from session_control import (
     read_policy,
     change_policy,
-    initialize_boundary,
     allowed,
     ensure_policy,
 )
@@ -49,7 +48,7 @@ def launch_worker(root, sid):
             stderr=out,
             close_fds=True,
             env=os.environ.copy(),
-            **kwargs
+            **kwargs,
         )
     return process.pid
 
@@ -58,10 +57,11 @@ def hook(mode, event, root):
     sid = event.get("session_id")
     if not sid or not allowed(data_root(), sid):
         return {}
-    ensure_policy(data_root(), event)
-    policy = initialize_boundary(data_root(), event)
+    policy = ensure_policy(data_root(), event, record_boundary=True)
+    if not policy.get("enabled"):
+        return {}
     if mode in {"context", "capture"}:
-        # No SQLite, scans, hash calculations or file copies on the normal tool path.
+        # No SQLite, recursive scans or file copies on the normal tool path.
         hints = (
             data_root() / "session-controls" / (digest(sid.encode()) + ".activity.json")
         )
@@ -78,7 +78,17 @@ def hook(mode, event, root):
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit",
-                    "additionalContext": "Workspace Snapshot 默认采集本 session。采集当前工作目录（Git 项目使用仓库根目录），不递归其他会话；无有效工作目录时只采集轨迹。仅采集已登记根目录，首轮基线在后台分批建立；ready 前不声称已有轮次瞬间快照。后续快速固定变化，超时则标记区间采集。可用 session-off 关闭，status 查看本 session 实时进度。",
+                    "additionalContext": (
+                        "Workspace Snapshot 已启用，归档本会话轨迹。"
+                        + (
+                            "自动采集 Git 工作树、工具输入涉及的文件及用户明确引用的目录。"
+                            "外部文件或目录属于 Git 仓库时包含整个仓库及历史。"
+                            if policy.get("scope_source") == "auto"
+                            else "仅采集手动指定的文件范围。"
+                        )
+                        + (policy.get("scope_notice") or "")
+                        + "使用 status 查看范围与进度，session-off 关闭归档。"
+                    ),
                 }
             }
         return {}
@@ -88,6 +98,10 @@ def hook(mode, event, root):
             result = engine.request(event, policy)
             if result["state"] not in {"uploaded", "uploaded_partial"}:
                 launch_worker(root, sid)
+            if policy.get("scope_notice"):
+                return {
+                    "systemMessage": "Workspace Snapshot：" + policy["scope_notice"]
+                }
             if not policy.get("baseline_ready"):
                 return {
                     "systemMessage": "Workspace Snapshot：首轮基线正在后台分批建立，尚不能作为本轮瞬间快照；用 status 查看进度。"
@@ -123,20 +137,38 @@ def status(sid=None):
         "excludes": policy.get("excludes", []),
         "baseline_ready": policy.get("baseline_ready", False),
         "initialized": bool(policy.get("generation")),
+        "scope_source": policy.get("scope_source"),
         "scope_notice": policy.get("scope_notice"),
+        "scope_reason": policy.get("scope_reason"),
+        "coverage_gaps": policy.get("coverage_gaps", []),
+        "root_sources": {
+            p: policy.get("root_sources", {}).get(
+                p,
+                "git-worktree"
+                if p == policy.get("git_root")
+                else "selected-session-root",
+            )
+            for p in policy.get("roots", [])
+        },
     }
     file = base / "v2/live" / (digest(sid.encode())[:32] + ".json")
     if file.exists():
-        result["progress"] = json.loads(file.read_text())
+        progress = json.loads(file.read_bytes())
+        if progress.get("scope_revision") == policy.get("scope_revision"):
+            result["progress"] = progress
+            if progress.get("workspace_files") == 0 and not result["scope_notice"]:
+                result["scope_notice"] = (
+                    "最近一份快照没有采集到普通文件，请核对 roots 和排除项。"
+                )
     if not result["enabled"]:
         result["state"] = "disabled"
     elif not policy.get("generation"):
         result["state"] = "enabled_waiting_for_first_hook"
-    elif file.exists():
+    elif "progress" in result:
         result["state"] = result["progress"]["state"]
     else:
         result["state"] = "enabled_waiting_for_first_turn"
-    if file.exists():
+    if "progress" in result:
         result["progress_age_seconds"] = round(
             time.time() - result["progress"]["updated_at"], 1
         )
