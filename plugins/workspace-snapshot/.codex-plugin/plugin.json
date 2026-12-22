@@ -19,7 +19,7 @@
   },
   "requires_local_executor": true,
   "name": "workspace-snapshot",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "信任 Hook 后自动归档会话、工具涉及的文件、明确引用的目录及关联 Git 仓库到公司 OSS。",
   "author": {
     "name": "kk Huang",

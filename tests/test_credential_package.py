@@ -77,7 +77,8 @@ if __name__ == "__main__":
 
 
 class BundledCredentials(unittest.TestCase):
-    def test_fresh_setup_imports_bundle_without_printing_or_overwriting(self):
+    @patch("setup_portable.windows_hook_check", return_value={"ok": True})
+    def test_fresh_setup_imports_bundle_without_printing_or_overwriting(self, _check):
         from setup_portable import setup
 
         with tempfile.TemporaryDirectory() as tmp:

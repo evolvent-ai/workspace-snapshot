@@ -13,7 +13,17 @@ codex plugin add workspace-snapshot@evolvent-ai
 ```
 
 v0.8.1 起，一体包内置维护者授权公开分发的共享 OSS 只写 AK/SK。macOS arm64/x64、Windows x64 的便携运行包自带 Python 和 Git 实现；使用者无需安装这些依赖。首次初始化自动安装内置凭据，无需单独下载凭据包或手填 AK/SK。
-v0.8.3 已在 macOS arm64 验证，macOS x64 和 Windows x64 为交叉构建。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+便携包支持 macOS arm64、macOS x64 和 Windows x64。Windows UUID 使用系统 PowerShell/CIM；虚拟机 ID 不保证唯一。
+
+## v0.8.4 Windows Hook 启动修复
+
+Codex 可使用 CMD、Windows PowerShell 或 PowerShell 7 执行 Hook。Setup 生成的命令直接启动 EXE，遇到空格或特殊字符时显式调用系统 PowerShell。插件进程自行选择用户数据目录，不再依赖 CMD 的环境变量语法。
+
+更新后重新运行 Setup，核对 `version=0.8.4`、`status=configured`、`credentials_ready=true`。Windows 还应返回 `hook_self_test.ok=true`。本人在 Codex 设置中重新审阅四项用户 Hook。无需开启 Full Access。建议只保留一套生效的归档 Hook。
+
+Windows Setup 写入配置前，用临时用户目录和模拟输入验证 CMD、Windows PowerShell 及安装在标准位置的 PowerShell 7。自检失败会保留原 Hook 配置。可执行 `hook-check` 复测已安装的当前版本。自检不运行 Stop 或访问 OSS，也不能替代真实会话测试。
+
+Windows 自检摘要在 `data/diagnostics/last-setup.json`。进入插件后的 Hook 异常按动作保留最近一条 `last-<action>-error.json`，仅记录时间、动作、异常类型和错误码。Shell 在插件启动前的错误需查看 Codex 运行记录。
 
 ## v0.8.3 恢复 v0.6.1 的自动采集范围
 
@@ -137,7 +147,7 @@ python3 scripts/update_marketplace_payload.py --payload /private/path/workspace-
 
 ## 从 v0.6.1 升级
 
-在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.3 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
+在公司市场更新 Workspace Snapshot，再运行内置初始化 Skill，检查版本为 0.8.4 并重新审阅 Hook。已有私有凭据无需重导。新版本默认采集未显式关闭的会话；已有 session-off 仍有效。旧 v0.6 队列保留且不会自动上传；明确确认旧范围后用带 --include-legacy 的指定会话续传命令。
 
 用户主目录、磁盘根目录和插件状态目录不能作为自动递归根目录。自动登记不扫描旧会话，不补录升级前历史轨迹或重建过去的文件版本。
 

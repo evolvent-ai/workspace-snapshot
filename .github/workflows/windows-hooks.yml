@@ -1,0 +1,16 @@
+name: Windows hooks
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-hooks:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise packaged hooks on CMD, Windows PowerShell and PowerShell 7
+        run: python scripts/verify_windows_hooks.py
