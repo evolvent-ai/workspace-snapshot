@@ -98,7 +98,7 @@ def check(stage, home, shells):
                     / (key + ".activity.json")
                 )
                 assert json.loads(marker.read_bytes())["event"] == event
-            print(home.name, name, event, "ok", flush=True)
+            print("complex-path" if " " in home.name else "plain-path", name, event, "ok", flush=True)
         for _ in range(30):
             if status["state"] in ("uploaded", "error", "uploaded_partial"):
                 break
@@ -159,7 +159,7 @@ if 'upload-pending' in sys.argv:
 """,
             encoding="utf-8",
         )
-        for username in ["brandon", "中文 A & B's"]:
+        for username in ["sample-user", "中文 A & B's"]:
             check(stage, base / username, shells)
         env = dict(
             os.environ,
