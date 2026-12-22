@@ -170,6 +170,9 @@ if 'upload-pending' in sys.argv:
             PYTHONDONTWRITEBYTECODE="1",
             CONVERSATION_OSS_PORTABLE_GIT="1",
         )
+        # The runner launches this script from pwsh. Let Windows PowerShell
+        # resolve Get-Acl from its own module tree during the ACL test.
+        env.pop("PSMODULEPATH", None)
         subprocess.run(
             [
                 stage / "runtime/windows-amd64/python/python.exe",
