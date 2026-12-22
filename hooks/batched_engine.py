@@ -13,7 +13,14 @@ from incremental_store import (
     signature,
 )
 from device_identity import atomic_json
-from session_control import read_policy, allowed, policy_path, mark_ready
+from session_control import (
+    read_policy,
+    allowed,
+    policy_path,
+    mark_ready,
+    trace_sources,
+    merge_trace_sources,
+)
 
 PACK_BYTES = 16 * 1024**2
 SMALL_BYTES = 1024**2
@@ -94,6 +101,9 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
             self.status_dir / (digest(self.current["session"].encode())[:32] + ".json"),
             {
                 "session_id": self.current["session"],
+                "scope_revision": json.loads(self.current["policy"]).get(
+                    "scope_revision"
+                ),
                 "turn_id": json.loads(self.current["event"])["turn_id"],
                 "snapshot_id": self.current["id"],
                 "state": phase,
@@ -132,6 +142,24 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                 ("upload_namespace", namespace),
             )
 
+    @staticmethod
+    def workspace_id(sid, policy):
+        if policy.get("scope_source") == "auto":
+            # An added input file is a change within the same session workspace.
+            return digest(
+                encoded({"session": sid, "git_root": policy.get("git_root")})
+            )[:32]
+        roots = policy["roots"]
+        return digest(
+            encoded(
+                {
+                    "roots": roots,
+                    "excludes": policy.get("excludes", []),
+                    **({"session": sid} if not roots else {}),
+                }
+            )
+        )[:32]
+
     def create_job(self, event, policy):
         snapshot = digest(
             (
@@ -147,16 +175,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
         ).fetchone()
         if existing:
             return dict(existing)
-        roots = policy["roots"]
-        workspace = digest(
-            encoded(
-                {
-                    "roots": roots,
-                    "excludes": policy.get("excludes", []),
-                    **({"session": event["session_id"]} if not roots else {}),
-                }
-            )
-        )[:32]
+        workspace = self.workspace_id(event["session_id"], policy)
         kind = "turn" if policy.get("baseline_ready") else "baseline_interval"
         with self.transaction():
             self.db.execute(
@@ -572,6 +591,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
         roots = [p for p in roots if not any(Path(q) in Path(p).parents for q in roots)]
         for source in map(Path, roots):
             rid = digest(str(source).encode())[:20]
+            single_file = policy.get("root_sources", {}).get(str(source)) == "tool-file"
 
             def walk(path):
                 self.check_time()
@@ -581,7 +601,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                     + (
                         str(path.relative_to(source)).replace("\\", "/")
                         if path != source
-                        else "."
+                        else (source.name if single_file else ".")
                     )
                 )
                 if self.excluded(path) or self.filtered(
@@ -626,15 +646,34 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                             {"path": str(path), "reason": "unsupported-special-file"}
                         )
                 except FileNotFoundError:
-                    if path != source:
-                        issues.append(
-                            {"path": str(path), "reason": "changed-during-scan"}
-                        )
+                    issues.append(
+                        {
+                            "path": str(path),
+                            "reason": "root-unavailable"
+                            if path == source
+                            else "changed-during-scan",
+                        }
+                    )
                 except (CapacityError, CaptureDeferred, SessionDisabled):
                     raise
                 except (OSError, InconsistentFile) as error:
                     issues.append({"path": str(path), "reason": type(error).__name__})
 
+            try:
+                if single_file:
+                    if not source.exists():
+                        continue  # A previously observed file was deleted.
+                    if not source.is_file():
+                        issues.append({"path": str(source), "reason": "file-replaced"})
+                        continue
+                if source.resolve(strict=True) != source:
+                    issues.append(
+                        {"path": str(source), "reason": "root-target-changed"}
+                    )
+                    continue
+            except (OSError, RuntimeError, ValueError):
+                issues.append({"path": str(source), "reason": "root-unavailable"})
+                continue
             walk(source)
         for path, sig in seen.items():
             self.check_time()
@@ -666,6 +705,8 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
         chunks = json.loads(cursor["chunks"]) if cursor else []
         offset = start
         limit = min(event.get("trace_limit", info.st_size), info.st_size)
+        cwd = event.get("cwd")
+        observed, gaps = {}, set()
         with path.open("rb") as f:
             first = json.loads(f.readline())
             p = first.get("payload", {})
@@ -685,6 +726,13 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                 line = f.readline()
                 if not line.endswith(b"\n") or f.tell() > limit:
                     break
+                if policy.get("scope_source") == "auto" and offset >= (
+                    policy.get("discovery_start") or 0
+                ):
+                    self.check_time()
+                    cwd, sources, warnings = trace_sources(self.base, cwd, line)
+                    observed.update(sources)
+                    gaps.update(warnings)
                 raw.extend(line)
                 offset = f.tell()
                 if len(raw) >= 1024**2:
@@ -705,6 +753,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                         "end": offset,
                     }
                 )
+        merge_trace_sources(self.base, policy, observed, gaps)
         return {
             "offset": offset,
             "identity": identity,
@@ -724,10 +773,25 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
         self.checkpoint("freezing_turn" if fast else "building_baseline")
         if self.uploader:
             self.flush_packs()
-        files, issues, roots = self.scan_scoped(policy)
         trajectory = self.trajectory_new(event, policy)
+        if policy.get("scope_source") == "auto":
+            self.current["policy"] = encoded(policy).decode()
+        files, issues, roots = self.scan_scoped(policy)
         self.check_time()
-        repos, git_issues = self.git_history(roots)
+        if not roots:
+            issues.append({"reason": "no-workspace-roots-selected"})
+        unavailable = {i.get("path") for i in issues}
+        repo_roots = [
+            path
+            for path in roots
+            if path not in unavailable
+            and (
+                policy.get("scope_source") != "auto"
+                or path == policy.get("git_root")
+                or policy.get("root_sources", {}).get(path) == "git-worktree"
+            )
+        ]
+        repos, git_issues = self.git_history(repo_roots)
         issues.extend(git_issues)
         # git_history may take time even with unchanged files. A timed-out foreground job is never called an instant snapshot.
         self.check_time()
@@ -767,11 +831,17 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                 {
                     "root_id": digest(p.encode())[:20],
                     "source": p,
-                    "reason": "selected-session-root",
+                    "reason": policy.get("root_sources", {}).get(
+                        p,
+                        "git-worktree"
+                        if p == policy.get("git_root")
+                        else "selected-session-root",
+                    ),
                 }
                 for p in roots
             ],
             "scope_excludes": policy.get("excludes", []),
+            "coverage_gaps": policy.get("coverage_gaps", []),
             "files": files,
             "repositories": repos,
             "trajectory": trajectory["chunks"],
@@ -812,8 +882,8 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                 (encoded(manifest).decode(), job["id"]),
             )
             self.db.execute(
-                "UPDATE v3_jobs SET state='frozen',updated=? WHERE id=?",
-                (time.time(), job["id"]),
+                "UPDATE v3_jobs SET state='frozen',updated=?,policy=? WHERE id=?",
+                (time.time(), self.current["policy"], job["id"]),
             )
             self.db.execute(
                 "INSERT OR REPLACE INTO v3_cursors VALUES (?,?,?,?,?)",
@@ -895,6 +965,10 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
         self.checkpoint(
             state,
             consistent=manifest["consistent"],
+            workspace_files=sum(
+                item["type"] == "file" and not item.get("unconfirmed", False)
+                for item in manifest["files"].values()
+            ),
             capture_kind=manifest["capture_kind"],
             turn_boundary=manifest["turn_boundary"],
             complete_key=prefix + "/complete.json",
@@ -1008,7 +1082,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                     return {"state": "disabled"}
                 self.bind_namespace()
                 jobs = self.db.execute(
-                    "SELECT * FROM v3_jobs WHERE session=? AND generation=? AND state NOT IN ('uploaded','uploaded_partial') ORDER BY updated",
+                    "SELECT * FROM v3_jobs WHERE session=? AND generation=? AND state NOT IN ('uploaded','uploaded_partial') ORDER BY rowid",
                     (sid, policy["generation"]),
                 ).fetchall()
                 results = []
@@ -1023,6 +1097,7 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                                 "session-capture-" + digest(sid.encode())[:32]
                             ):
                                 self.capture_job(job)
+                                job = self.current
                         results.append(self.publish_job(job))
                     except SessionDisabled:
                         self.checkpoint_if_disabled(job)
@@ -1070,15 +1145,23 @@ CREATE TRIGGER IF NOT EXISTS v3_object_upload AFTER UPDATE OF state ON objects W
                 ),
                 "id": completed["snapshot"],
             }
+        # A pending trajectory-only job must not absorb the first file baseline.
         active = self.db.execute(
-            "SELECT v3_jobs.* FROM v3_jobs JOIN snapshots ON snapshots.id=v3_jobs.id WHERE v3_jobs.session=? AND generation=? AND v3_jobs.state NOT IN ('uploaded','uploaded_partial') AND (?=0 OR snapshots.state IN ('capturing','capture_error')) ORDER BY updated LIMIT 1",
+            """SELECT v3_jobs.* FROM v3_jobs JOIN snapshots ON snapshots.id=v3_jobs.id
+               WHERE v3_jobs.session=? AND generation=? AND snapshots.workspace=?
+               AND v3_jobs.state NOT IN ('uploaded','uploaded_partial')
+               AND (?=0 OR snapshots.state IN ('capturing','capture_error'))
+               ORDER BY v3_jobs.rowid DESC LIMIT 1""",
             (
                 event["session_id"],
                 policy["generation"],
+                self.workspace_id(event["session_id"], policy),
                 int(policy.get("baseline_ready", False)),
             ),
         ).fetchone()
-        if active:
+        if active and json.loads(active["policy"]).get("scope_revision") == policy.get(
+            "scope_revision"
+        ):
             self.current = dict(active)
             self.checkpoint(
                 "waiting_baseline",

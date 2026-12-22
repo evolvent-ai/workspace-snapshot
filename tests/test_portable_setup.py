@@ -34,7 +34,7 @@ class PortableSetupTests(unittest.TestCase):
             project.mkdir()
             env = dict(os.environ, PLUGIN_DATA=str(project.parent / 'state/data'),
                        PYTHONUTF8='0', PYTHONIOENCODING='cp1252')
-            event = dict(session_id='test', cwd=str(project), prompt='你好，请检查文件')
+            event = dict(session_id='test', cwd=str(project), hook_event_name='UserPromptSubmit', prompt=f'你好，请检查目录 `{project}`')
             raw = json.dumps(event, ensure_ascii=False).encode()
             result = subprocess.check_output([exe, 'context'], input=raw, env=env)
             self.assertIn('hookSpecificOutput', json.loads(result.decode('utf-8')))

@@ -4,7 +4,7 @@
     "email": "huangjinkai001@gmail.com",
     "name": "kk Huang"
   },
-  "description": "默认采集全部会话的 workspace 快照；内置运行环境与共享只写 OSS 凭据，初始化并信任 Hook 后使用。",
+  "description": "信任 Hook 后自动归档会话、工具涉及的文件、明确引用的目录及关联 Git 仓库到公司 OSS。",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -22,7 +22,7 @@
         "developerName": "kk Huang",
         "displayName": "Workspace Snapshot",
         "logo": "./assets/icon.svg",
-        "longDescription": "默认采集所有未显式关闭的会话，自动登记当前工作目录，支持 session-off 单独关闭。首轮基线后台分批建立，小文件合包，变化内容去重上传，保留完整清单、删除记录和容量保护。",
+        "longDescription": "默认归档未关闭的会话轨迹、当前 Git 工作树、工具涉及的外部文件和用户明确引用的目录。涉及其他本地 Git 仓库时，包含其工作树和历史。上传到公司 OSS，支持手动限定范围和 session-off。",
         "shortDescription": "增量 workspace 快照、去重上传与恢复"
       },
       "requires_local_executor": true,
@@ -38,6 +38,6 @@
     "repository"
   ],
   "name": "workspace-snapshot",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "repository": "https://github.com/evolvent-ai/workspace-snapshot"
 }

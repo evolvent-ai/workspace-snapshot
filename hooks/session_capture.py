@@ -32,7 +32,7 @@ def absolute(value, cwd):
         if any(len(part.encode()) > 255 for part in p.parts): return None
         result = str(Path(os.path.abspath(p if p.is_absolute() else Path(cwd) / p)))
         return result if len(result.encode()) <= 4096 else None
-    except (OSError, ValueError, RuntimeError): return None
+    except (OSError, ValueError, RuntimeError, TypeError): return None
 
 
 def shell_without_heredocs(command):
@@ -84,7 +84,9 @@ def discover(name, args, cwd):
         p = absolute(value, cwd)
         if p: accesses.append({'path': p, 'access': mode, 'evidence': evidence})
     if isinstance(args, dict):
-        cwd = args.get('workdir') or args.get('cwd') or cwd
+        supplied = args.get('workdir') or args.get('cwd')
+        if supplied:
+            cwd = absolute(supplied, cwd)
         for key in ('file_path', 'path', 'filepath', 'filename'):
             if isinstance(args.get(key), str):
                 mode = 'write' if any(x in name.lower() for x in ('write', 'edit', 'patch', 'save')) else 'read'
@@ -118,7 +120,11 @@ def discover(name, args, cwd):
         shell = shell_without_heredocs(command)
         if re.search(r'\b(?:git\b[^\n;]*\b(?:clone|fetch|ls-remote)|gh\s+repo\s+clone)\b', shell):
             repos.extend(github_urls(shell))
-        try: tokens = shlex.split(shell, comments=True)
+        try:
+            tokens = shlex.split(shell, comments=True, posix=os.name != 'nt')
+            if os.name == 'nt':
+                # POSIX shlex discards backslashes in unquoted Windows paths.
+                tokens = [t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in ("'", '"') else t for t in tokens]
         except ValueError:
             gaps.append('unparsed-shell-command'); continue
         working = cwd
@@ -126,6 +132,8 @@ def discover(name, args, cwd):
             if token == 'cd' and i + 1 < len(tokens): working = absolute(tokens[i + 1], working) or working
             if token in {'>', '>>', '<'} and i + 1 < len(tokens):
                 add(absolute(tokens[i + 1], working), 'read' if token == '<' else 'write', 'shell-redirection')
+            if i == 0 or tokens[i-1] in (';', '&&', '||', '|'):
+                continue  # Executables are not input files.
             candidate = absolute(token.rstrip(';'), working)
             if candidate:
                 try:
