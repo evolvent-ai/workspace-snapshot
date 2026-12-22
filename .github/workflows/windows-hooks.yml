@@ -2,10 +2,16 @@ name: Windows hooks
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_draft_assets:
+        description: Upload the verified package to the existing draft release
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   windows-hooks:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.upload_draft_assets }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -14,3 +20,28 @@ jobs:
           persist-credentials: false
       - name: Exercise packaged hooks on CMD, Windows PowerShell and PowerShell 7
         run: python scripts/verify_windows_hooks.py
+  upload-draft-assets:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_draft_assets }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify package and upload to existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,pathlib,shutil
+          root=pathlib.Path('plugins/workspace-snapshot')
+          meta=json.loads((root/'PAYLOAD.json').read_bytes())
+          assert meta['version']=='0.8.4'
+          assert hashlib.sha256((root/'portable.zip').read_bytes()).hexdigest()==meta['sha256']
+          name='workspace-snapshot-0.8.4-bundled.zip'
+          shutil.copyfile(root/'portable.zip',name)
+          pathlib.Path('SHA256SUMS').write_text(meta['sha256']+'  '+name+'\n')
+          PY
+          test "$(gh release view v0.8.4 --json isDraft --jq .isDraft)" = true
+          gh release upload v0.8.4 workspace-snapshot-0.8.4-bundled.zip SHA256SUMS --clobber
