@@ -64,6 +64,22 @@ def atomic_json(path, value):
         Path(tmp).unlink(missing_ok=True)
 
 
+def record_hook_failure(mode, error):
+    """Keep one small failure record per action without event data or raw errors."""
+    import time
+
+    try:
+        root = Path(os.environ.get("PLUGIN_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA")
+                    or Path.home() / ".local/share/conversation-oss-archive/data")
+        atomic_json(root / "diagnostics" / ("last-" + mode + "-error.json"), {
+            "at": time.time(), "action": mode, "error": type(error).__name__,
+            "errno": getattr(error, "errno", None),
+            "winerror": getattr(error, "winerror", None),
+        })
+    except OSError:
+        pass  # Never block the agent on diagnostics.
+
+
 def _identity_unlocked(directory):
     file = Path(directory) / "device.json"
     if file.exists():

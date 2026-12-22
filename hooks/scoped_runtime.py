@@ -2,7 +2,7 @@
 
 import json, os, subprocess, sys, time, uuid
 from pathlib import Path
-from device_identity import atomic_json
+from device_identity import atomic_json, record_hook_failure
 from incremental_store import digest
 from session_control import (
     read_policy,
@@ -108,6 +108,7 @@ def hook(mode, event, root):
                 }
             return {}
         except Exception as error:
+            record_hook_failure(mode, error)
             return {"systemMessage": "Workspace Snapshot：" + str(error)}
         finally:
             engine.close()

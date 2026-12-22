@@ -8,6 +8,8 @@ description: 按 session 启用或关闭 Workspace Snapshot，选择采集目录
 凭据可用且信任 Hook 后，默认归档所有未关闭会话至公司 OSS。自动模式无需预登记目录。按会话采集当前 Git 工作树、工具参数涉及的外部文件及用户明确引用的目录（递归）。若文件或目录位于其他本地 Git 仓库，范围会扩展到该仓库的完整工作树和 Git 历史。普通非 Git 当前目录、仅用于搜索的目录不会因此被整棵采集。
 使用实际插件根目录：macOS `/bin/sh PLUGIN_ROOT/bin/launch.sh COMMAND`；Windows `PLUGIN_ROOT\bin\windows-amd64\session-archive.exe COMMAND`。无需系统 Python、Git、ossutil。
 
+Windows 上可运行 `hook-check`，用隔离的模拟会话测试当前安装版本的 Hook 命令。它不会触发 Stop、改写真实会话或上传。自检成功后仍需核对 Codex 信任状态和真实会话回执。
+
 ## 选择会话与范围
 
 - `session-on --session-id SESSION_ID --root /absolute/project` 固定手动范围。重复 --root 可一次指定多个目录。自动模式暂停后可用不带 --root 的 session-on 恢复自动识别。
@@ -43,7 +45,7 @@ OSS 路径 `oss://seed-data/workspace/v2/devices/<device_id>/stores/<store_id>/`
 设备 ID 由 macOS Hardware UUID / Windows SMBIOS UUID 经固定命名空间 SHA256 派生，原始 UUID 不上传。同机硬件标识不变可跨重装；随机兜底时需备份。索引丢失需导入备份，否则新 store_id，不能靠只写凭据查询远端去重。
 恢复须使用有读权限的身份预先下载 complete、manifest 及所有 objects.key，按 key 存入本地镜像；只写凭据不能下载。所有 partial/error/waiting 状态如实说明，不能宣称备份完成。
 
-## 内置上传凭据（v0.8.3）
+## 内置上传凭据（v0.8.4）
 
 公开便携安装包包含维护者明确授权公开分发的共享只写 AK/SK，目的地 oss://seed-data/workspace/。任何下载者都能提取并使用这组上传身份；它不是员工身份或用户隔离机制。
 全新用户运行 setup 即自动安装内置凭据，无需下载私有包、手填密钥或另装依赖。已有本机凭据保留。setup 后仍需本人审阅信任四项 Hook，随后默认采集全部未单独关闭的会话。

@@ -126,8 +126,9 @@ def stop(event):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['setup', 'context', 'capture', 'stop', 'register', 'status', 'upload-pending', 'cleanup', 'backup-index', 'import-index', 'restore', 'cleanup-legacy', 'import-credentials', 'session-on', 'session-off'])
+    parser.add_argument('mode', choices=['setup', 'hook-check', 'context', 'capture', 'stop', 'register', 'status', 'upload-pending', 'cleanup', 'backup-index', 'import-index', 'restore', 'cleanup-legacy', 'import-credentials', 'session-on', 'session-off'])
     parser.add_argument('--session-id')
+    parser.add_argument('--user-data', action='store_true', help='Use the Setup user data directory for lifecycle hooks')
     parser.add_argument('--paths-json')
     parser.add_argument('--cwd', default=os.getcwd())
     parser.add_argument('--output')
@@ -141,6 +142,10 @@ def main():
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--include-legacy', action='store_true')
     args = parser.parse_args()
+    if args.user_data:
+        if args.mode not in ('context', 'capture', 'stop'):
+            parser.error('--user-data is for lifecycle hooks only')
+        os.environ['PLUGIN_DATA'] = str(Path.home() / '.local/share/conversation-oss-archive/data')
     import snapshot_runtime
     from incremental_store import Store, restore
     if args.mode in {'session-on','session-off','status','upload-pending'}:
@@ -149,6 +154,14 @@ def main():
     elif args.mode == 'setup':
         from setup_portable import setup
         result = setup(ROOT)
+    elif args.mode == 'hook-check':
+        from setup_portable import windows_hook_check
+        if os.name != 'nt':
+            result = {"supported": False, "reason": "Windows only"}
+        else:
+            version = json.loads((ROOT / 'plugin.json').read_bytes())['version']
+            target = Path.home() / '.local/share/conversation-oss-archive' / ('portable-runtime-' + version)
+            result = windows_hook_check(target)
     elif args.mode == 'register':
         values = json.loads(Path(args.paths_json).read_text())
         if not isinstance(values, list) or not all(isinstance(x, str) for x in values):
@@ -185,8 +198,11 @@ def main():
         finally: store.close()
     else:
         event = json.load(sys.stdin)
+        if not isinstance(event, dict) or not event.get('session_id'):
+            raise ValueError('Hook is missing session_id')
         result = context(event) if args.mode == 'context' else capture_event(event) if args.mode == 'capture' else stop(event)
-    print(json.dumps(result, ensure_ascii=False))
+    # ASCII JSON survives a PowerShell 5.1 native-output codepage conversion.
+    print(json.dumps(result, ensure_ascii=args.mode in ('context', 'capture', 'stop')))
 
 
 if __name__ == '__main__':
@@ -194,5 +210,10 @@ if __name__ == '__main__':
     except Exception as error:
         # Never return Stop decision:block or exit 2: uploads must not restart the agent.
         print(json.dumps({'systemMessage': 'OSS 自动归档未完成：' + str(error)}))
-        if sys.argv[1:2] not in (['context'], ['capture'], ['stop']):
+        argv = sys.argv[1:]
+        if argv[:1] == ['--user-data']:
+            argv = argv[1:]
+        if not argv or argv[0] not in ('context', 'capture', 'stop'):
             sys.exit(1)
+        from device_identity import record_hook_failure
+        record_hook_failure(argv[0], error)

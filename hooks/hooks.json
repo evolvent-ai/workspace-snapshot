@@ -8,7 +8,7 @@
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" context",
             "timeout": 10,
-            "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" context"
+            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"& ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin\\windows-amd64\\session-archive.exe')) --user-data context\""
           }
         ]
       }
@@ -22,7 +22,7 @@
             "async": false,
             "timeout": 15,
             "statusMessage": "检查本会话快照，排队后台增量上传",
-            "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" stop"
+            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"& ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin\\windows-amd64\\session-archive.exe')) --user-data stop\""
           }
         ]
       }
@@ -34,7 +34,7 @@
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" capture",
             "timeout": 10,
-            "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" capture"
+            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"& ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin\\windows-amd64\\session-archive.exe')) --user-data capture\""
           }
         ]
       }
@@ -46,7 +46,7 @@
             "type": "command",
             "command": "/bin/sh \"${PLUGIN_ROOT}/bin/launch.sh\" capture",
             "timeout": 10,
-            "commandWindows": "call \"%PLUGIN_ROOT%\\bin\\windows-amd64\\session-archive.exe\" capture"
+            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"& ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin\\windows-amd64\\session-archive.exe')) --user-data capture\""
           }
         ]
       }
